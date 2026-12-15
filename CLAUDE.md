@@ -107,6 +107,11 @@ Client ──DNS──> dnsmasq (172.30.61.10:53)  *.lab.internal -> 172.30.61.1
 ### Backup
 - [06-netbox/backup.sh](06-netbox/backup.sh): `pg_dump` (trong container postgres, không truyền mật khẩu) + tar media → `06-netbox/backups/netbox-<ts>.sql.gz` / `netbox-media-<ts>.tgz` (600), giữ 14 ngày (`KEEP_DAYS`); bản backup thủ công tên khác không bị xoá. Cron user Admin `15 2 * * *`, log `~/netbox-backup.log`. check.sh WARN nếu không có backup trong 48 giờ.
 
+## Git + cài sang máy khác
+- Thư mục là **git repo** (`main`, chưa có remote). Chỉ chứa mã + cấu hình; `.gitignore` loại `.env`, `*/secrets/`, `backups/`, `security/manifest.sha256`. `.gitattributes` ép LF. Repo nên để **private**. Sửa xong: `git add -A && git commit`.
+- Máy mới: `git clone` (trong Linux) → `bash install.sh [--all] [--ip X] [--with-cron]` ([INSTALL.md](INSTALL.md)). Script tự: sinh `.env` từ `*/.env.example` (secret ngẫu nhiên, `MON_CRED_KEY` Fernet), đổi IP `172.30.61.10` trong DNS/proxy/check.sh, tạo khoá SSH (400, chủ 999), đặt quyền, build + chạy, **đăng ký 4 custom script + hẹn HealthCheck mỗi phút + JOB_RETENTION** ([06-netbox/setup/register_scripts.py](06-netbox/setup/register_scripts.py) — DB mới không có các bước này), `--all` còn bootstrap user `sync-bot` + token cho collector. Chạy lại an toàn (secret có rồi thì giữ). Không mang dữ liệu: NetBox mới trống, plugin tự tạo cấu hình mặc định.
+- Cổng web NetBox đổi được bằng `NETBOX_HTTP_PORT` (mặc định 8888) — dùng khi thử cài song song (`COMPOSE_PROJECT_NAME=nbtest`).
+
 ## Thêm một dịch vụ mới vào lab
 1. Gắn container web của stack vào network external `labnet` (đặt alias nếu muốn tên ổn định).
 2. Thêm `host-record=<ten>.lab.internal,172.30.61.10` vào `08-dns-dhcp/lab.conf`, restart dnsmasq.
