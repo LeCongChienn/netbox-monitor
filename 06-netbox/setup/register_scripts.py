@@ -29,8 +29,9 @@ if hc is None or su is None:
 elif hc.jobs.filter(interval__isnull=False, status__in=['pending', 'scheduled', 'running']).exists():
     print('[OK] HealthCheck đã được hẹn chạy định kỳ')
 else:
+    # notifications=on_failure: chạy mỗi phút, báo "job completed" mỗi lần sẽ làm đầy chuông thông báo
     job = ScriptJob.enqueue(instance=hc, user=su, schedule_at=timezone.now(), interval=1, data={}, commit=True,
-                            job_timeout=hc.python_class.job_timeout)
+                            notifications='on_failure', job_timeout=hc.python_class.job_timeout)
     print(f'[OK] hẹn HealthCheck mỗi 1 phút (job #{job.pk})')
 
 if not ConfigRevision.objects.exists():
