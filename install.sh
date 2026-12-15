@@ -83,8 +83,15 @@ if [ "$ALL" = 1 ]; then make_env 07-zabbix; make_env 10-collector; fi
 # ---------------------------------------------------------------- 2. IP trong cấu hình
 if [ "$IP" != "$OLD_IP" ]; then
     say "Đổi IP $OLD_IP -> $IP trong cấu hình DNS / proxy / check.sh"
+    old_re=${OLD_IP//./\\.}                                         # 172\.30\.61\.10  (khớp IP viết thường)
+    old_esc='172\\\.30\\\.61\\\.10'                                 # khớp IP viết dạng regex 172\.30\.61\.10 (check.sh)
+    new_esc=$(printf '%s' "$IP" | sed 's/\./\\\\./g')
     for f in 08-dns-dhcp/lab.conf 08-dns-dhcp/docker-compose.yml 09-proxy/docker-compose.yml security/check.sh; do
-        [ -f "$f" ] && grep -q "${OLD_IP//./\\.}" "$f" && sed -i "s/${OLD_IP//./\\.}/$IP/g" "$f" && info "$f"
+        [ -f "$f" ] || continue
+        if grep -q -e "$old_re" -e "$old_esc" "$f"; then
+            sed -i -e "s/$old_esc/$new_esc/g" -e "s/$old_re/$IP/g" "$f"
+            info "$f"
+        fi
     done
 fi
 
