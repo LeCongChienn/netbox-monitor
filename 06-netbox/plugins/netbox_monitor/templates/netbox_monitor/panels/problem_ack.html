@@ -1,0 +1,22 @@
+{% if perms.netbox_monitor.change_problem %}
+<div class="card">
+  <h2 class="card-header">Acknowledge / close problem</h2>
+  <div class="card-body">
+    <form method="post" action="{% url 'plugins:netbox_monitor:problem_ack' pk=object.pk %}">
+      {% csrf_token %}
+      <div class="mb-2">
+        <label class="form-label" for="ack-comment">Message</label>
+        <textarea id="ack-comment" name="comment" rows="2" class="form-control" placeholder="Đang xử lý, nguyên nhân..."></textarea>
+      </div>
+      {% if object.is_active %}
+        <div class="form-check mb-2">
+          <input class="form-check-input" type="checkbox" name="close" id="ack-close">
+          <label class="form-check-label" for="ack-close">Close problem manually (fixed, but the trigger has not recovered yet)</label>
+        </div>
+      {% endif %}
+      <button type="submit" class="btn btn-green"><i class="mdi mdi-check-bold"></i> Acknowledge</button>
+    </form>
+    <div class="text-secondary mt-2">Đã acknowledge thì không còn email nhắc lại.</div>
+  </div>
+</div>
+{% endif %}

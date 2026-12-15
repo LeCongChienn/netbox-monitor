@@ -1,0 +1,33 @@
+{% extends 'generic/object_edit.html' %}
+{# Form nguồn inventory: chỉ hiện trường hợp với loại nguồn + hướng dẫn tạo tài khoản chỉ đọc #}
+{% block content %}
+<div class="alert alert-secondary" id="nbm-src-help">
+  <div data-kind="vcenter"><strong>vCenter / ESXi:</strong> create a user with the built-in <em>Read-only</em> role on the vCenter root object (propagate to children). Address: <code>https://vc01.example.local</code>. One session per run, always logged out.</div>
+  <div data-kind="proxmox"><strong>Proxmox VE:</strong> <code>pveum user add sync@pve</code> · <code>pveum acl modify / -user sync@pve -role PVEAuditor</code> · <code>pveum user token add sync@pve collector --privsep 0</code>. Token ID = <code>sync@pve!collector</code>, the token secret goes in the secret file. Address: <code>https://pve1:8006</code>.</div>
+  <div data-kind="redfish"><strong>Server BMC:</strong> a <em>ReadOnly</em> user on iDRAC / iLO / XCC. Address = BMC IP or name. Power, reset, log export and TSR/AHS are blocked by the collector.</div>
+  <div data-kind="chassis_redfish"><strong>Blade chassis (Redfish):</strong> Dell OME-Modular (MX7000) or Lenovo CMM, read-only user. Maps blades to chassis bays by serial.</div>
+  <div data-kind="chassis_oneview"><strong>HPE OneView:</strong> a user with the <em>Read only</em> role. Address: <code>https://oneview.example.local</code>.</div>
+  <div class="mt-1 small text-secondary"><i class="mdi mdi-key-variant"></i> The password is <strong>never stored in NetBox</strong>: enter a secret <em>name</em> (e.g. <code>BMC_PASSWORD</code>) and put the value in <code>10-collector/secrets/bmc_password</code> (mode 600) on the collector host. Several BMCs can share one secret.</div>
+</div>
+{{ block.super }}
+<script>
+(function () {
+  var sel = document.getElementById('id_kind');
+  if (!sel) return;
+  var only = {username: ['vcenter', 'redfish', 'chassis_redfish', 'chassis_oneview'], token_id: ['proxmox'],
+              guest_agent: ['proxmox'], domain: ['chassis_oneview'], delay: ['redfish', 'chassis_redfish', 'chassis_oneview']};
+  function row(id) { var el = document.getElementById('id_' + id); return el ? el.closest('.row') : null; }
+  function sync() {
+    Object.keys(only).forEach(function (f) {
+      var r = row(f); if (r) r.style.display = (only[f].indexOf(sel.value) >= 0) ? '' : 'none';
+    });
+    document.querySelectorAll('#nbm-src-help [data-kind]').forEach(function (d) {
+      d.style.display = (d.dataset.kind === sel.value) ? '' : 'none';
+    });
+  }
+  sel.addEventListener('change', sync);
+  document.addEventListener('DOMContentLoaded', sync);
+  sync();
+})();
+</script>
+{% endblock content %}

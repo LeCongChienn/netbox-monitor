@@ -1,0 +1,8 @@
+# Không gửi các file này vào build context
+.env
+.git
+docker-compose.yml
+nginx.conf
+*.md
+__pycache__
+secrets/

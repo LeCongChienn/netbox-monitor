@@ -1,0 +1,198 @@
+{# Bản đồ: nút = Device/VM/Cluster, cạnh = cable / quan hệ VM-host, màu theo trạng thái giám sát.          #}
+{# Bố cục: vị trí đã kéo (localStorage) > toạ độ của file sơ đồ gốc (data.layout) > lực tự sắp xếp.         #}
+{# Tham số: data_url, store_key, height. Nút có id m-reset (nếu có) = khôi phục bố cục.                       #}
+<div class="card-body p-0 position-relative">
+  <svg id="m-svg" width="100%" height="{{ height|default:680 }}" style="display:block; cursor:grab; user-select:none"></svg>
+  <div id="m-tip" class="card shadow-sm p-2" style="position:absolute; display:none; pointer-events:none; max-width:320px; z-index:5"></div>
+</div>
+<div class="card-footer text-secondary small">
+  <span class="me-3"><svg width="10" height="10"><circle cx="5" cy="5" r="5" fill="#2fb344"/></svg> OK</span>
+  <span class="me-3"><svg width="10" height="10"><circle cx="5" cy="5" r="5" fill="#f5b800"/></svg> Warning</span>
+  <span class="me-3"><svg width="10" height="10"><circle cx="5" cy="5" r="5" fill="#d63939"/></svg> Down</span>
+  <span class="me-3"><svg width="10" height="10"><circle cx="5" cy="5" r="5" fill="#9aa0ac"/></svg> Not monitored</span>
+  · ■ Device ● VM ◆ Container ⬡ Cluster · solid = cable, dashed = VM/cluster on host · drag to arrange, click to open
+  <span class="float-end" id="m-time"></span>
+</div>
+
+<script>
+(function () {
+  const svg = document.getElementById('m-svg');
+  const tip = document.getElementById('m-tip');
+  const NS = 'http://www.w3.org/2000/svg';
+  const dataUrl = "{{ data_url|escapejs }}";
+  const storeKey = 'nbmon-map:{{ store_key|escapejs }}';
+  let pos = {};
+  try { pos = JSON.parse(localStorage.getItem(storeKey) || '{}'); } catch (e) { pos = {}; }
+  let nodes = [], edges = [], byId = {}, drag = null, moved = false, alpha = 1, layout = {}, first = true;
+
+  function W() { return svg.clientWidth || 1000; }
+  function H() { return svg.clientHeight || 680; }
+  function el(tag, attrs, parent) {
+    const e = document.createElementNS(NS, tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c])); }
+
+  // Toạ độ của file sơ đồ -> khung vẽ (giữ tỉ lệ, chừa lề)
+  function fitLayout() {
+    const ids = Object.keys(layout).filter(id => byId[id]);
+    if (!ids.length) return {};
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    ids.forEach(id => { const [x, y] = layout[id]; x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); });
+    const m = 50, sx = (W() - 2 * m) / Math.max(x1 - x0, 1), sy = (H() - 2 * m - 20) / Math.max(y1 - y0, 1);
+    const s = Math.min(sx, sy, 2.5), ox = (W() - (x1 - x0) * s) / 2, oy = (H() - 20 - (y1 - y0) * s) / 2;
+    const out = {};
+    ids.forEach(id => { const [x, y] = layout[id]; out[id] = {x: ox + (x - x0) * s, y: oy + (y - y0) * s}; });
+    return out;
+  }
+
+  function shape(n, g) {
+    const r = n.kind === 'cluster' ? 16 : 12;
+    if (n.kind === 'device') return el('rect', {x: -r, y: -r, width: 2 * r, height: 2 * r, rx: 3}, g);
+    if (n.kind === 'container') return el('polygon', {points: `0,${-r - 2} ${r + 2},0 0,${r + 2} ${-r - 2},0`}, g);
+    if (n.kind === 'cluster') {
+      const p = [];
+      for (let i = 0; i < 6; i++) { const a = Math.PI / 3 * i + Math.PI / 6; p.push((r * Math.cos(a)).toFixed(1) + ',' + (r * Math.sin(a)).toFixed(1)); }
+      return el('polygon', {points: p.join(' ')}, g);
+    }
+    return el('circle', {r: r}, g);
+  }
+
+  function build(data) {
+    const old = byId;
+    layout = data.layout || {};
+    byId = {};
+    data.nodes.forEach(n => { byId[n.id] = n; });
+    const fitted = first ? fitLayout() : {};
+    nodes = data.nodes.map(n => {
+      const o = old[n.id] || pos[n.id] || fitted[n.id];
+      n.x = o ? o.x : W() / 2 + (Math.random() - 0.5) * W() * 0.6;
+      n.y = o ? o.y : H() / 2 + (Math.random() - 0.5) * H() * 0.6;
+      n.vx = 0; n.vy = 0;
+      n.fixed = !!(old[n.id] ? old[n.id].fixed : (pos[n.id] || fitted[n.id]));
+      byId[n.id] = n;
+      return n;
+    });
+    first = false;
+    edges = data.edges.filter(e => byId[e.source] && byId[e.target]);
+    svg.innerHTML = '';
+    const gl = el('g', {}, svg), gn = el('g', {}, svg);
+    edges.forEach(e => {
+      e.line = el('line', {stroke: e.color, 'stroke-width': e.status === 'host' ? 1.5 : 3,
+                           'stroke-dasharray': e.status === 'host' ? '5,4' : ''}, gl);
+      if (e.label) { const t = el('title', {}, e.line); t.textContent = e.label; }
+    });
+    nodes.forEach(n => {
+      const g = el('g', {style: 'cursor:pointer'}, gn);
+      const s = shape(n, g);
+      s.setAttribute('fill', n.color);
+      s.setAttribute('stroke', '#fff');
+      s.setAttribute('stroke-width', '2');
+      if (n.status === 'down') { el('animate', {attributeName: 'opacity', values: '1;0.35;1', dur: '1.4s', repeatCount: 'indefinite'}, s); }
+      const t = el('text', {y: 28, 'text-anchor': 'middle', 'font-size': 12, fill: 'currentColor'}, g);
+      t.textContent = n.label;
+      g.addEventListener('mousedown', ev => { drag = n; moved = false; ev.preventDefault(); });
+      g.addEventListener('mouseenter', () => {
+        tip.innerHTML = '<strong>' + esc(n.label) + '</strong> <span class="text-secondary">' + esc(n.kind) +
+          (n.role ? ' · ' + esc(n.role) : '') + (n.site ? ' · ' + esc(n.site) : '') + '</span><br>' +
+          esc(n.status) + (n.message ? '<br><span class="text-secondary">' + esc(n.message) + '</span>' : '');
+        tip.style.display = 'block';
+      });
+      g.addEventListener('mousemove', ev => {
+        const b = svg.getBoundingClientRect();
+        tip.style.left = (ev.clientX - b.left + 14) + 'px';
+        tip.style.top = (ev.clientY - b.top + 14) + 'px';
+      });
+      g.addEventListener('mouseleave', () => { tip.style.display = 'none'; });
+      g.addEventListener('click', () => { if (!moved && n.url) location.href = n.url; });
+      n.g = g;
+    });
+    const tm = document.getElementById('m-time');
+    if (tm) tm.textContent = 'Updated ' + new Date(data.time).toLocaleTimeString() + ' · auto-refresh 60s';
+    if (!nodes.length) {
+      const t = el('text', {x: W() / 2, y: H() / 2, 'text-anchor': 'middle', fill: '#9aa0ac'}, svg);
+      t.textContent = 'No objects to show';
+    }
+    alpha = nodes.every(n => n.fixed) ? 0.05 : 1;
+  }
+
+  // Mô phỏng lực: đẩy nhau (Coulomb), lò xo theo cạnh, kéo nhẹ về tâm; nút cố định (đã kéo / theo file) đứng yên
+  function tick() {
+    if (alpha > 0.01) {
+      const k = 120;
+      for (let i = 0; i < nodes.length; i++) {
+        const a = nodes[i];
+        for (let j = i + 1; j < nodes.length; j++) {
+          const b = nodes[j];
+          let dx = a.x - b.x, dy = a.y - b.y, d2 = dx * dx + dy * dy || 0.01;
+          const f = k * k / d2;
+          dx *= f; dy *= f;
+          a.vx += dx * 0.02; a.vy += dy * 0.02; b.vx -= dx * 0.02; b.vy -= dy * 0.02;
+        }
+      }
+      edges.forEach(e => {
+        const a = byId[e.source], b = byId[e.target];
+        const dx = b.x - a.x, dy = b.y - a.y, d = Math.sqrt(dx * dx + dy * dy) || 0.01;
+        const L = e.status === 'host' ? 90 : 140, f = (d - L) * 0.03;
+        a.vx += dx / d * f; a.vy += dy / d * f; b.vx -= dx / d * f; b.vy -= dy / d * f;
+      });
+      nodes.forEach(n => {
+        n.vx += (W() / 2 - n.x) * 0.002; n.vy += (H() / 2 - n.y) * 0.002;
+        if (n.fixed || n === drag) { n.vx = n.vy = 0; return; }
+        n.x += Math.max(-20, Math.min(20, n.vx * alpha)); n.y += Math.max(-20, Math.min(20, n.vy * alpha));
+        n.vx *= 0.6; n.vy *= 0.6;
+        n.x = Math.max(20, Math.min(W() - 20, n.x)); n.y = Math.max(20, Math.min(H() - 34, n.y));
+      });
+      alpha *= 0.985;
+    }
+    edges.forEach(e => {
+      const a = byId[e.source], b = byId[e.target];
+      e.line.setAttribute('x1', a.x); e.line.setAttribute('y1', a.y);
+      e.line.setAttribute('x2', b.x); e.line.setAttribute('y2', b.y);
+    });
+    nodes.forEach(n => n.g.setAttribute('transform', `translate(${n.x.toFixed(1)},${n.y.toFixed(1)})`));
+    requestAnimationFrame(tick);
+  }
+
+  function save() {
+    const p = {};
+    nodes.forEach(n => { if (n.fixed) p[n.id] = {x: Math.round(n.x), y: Math.round(n.y)}; });
+    localStorage.setItem(storeKey, JSON.stringify(p));
+  }
+
+  svg.addEventListener('mousemove', ev => {
+    if (!drag) return;
+    const b = svg.getBoundingClientRect();
+    drag.x = ev.clientX - b.left; drag.y = ev.clientY - b.top;
+    moved = true; alpha = Math.max(alpha, 0.3);
+  });
+  window.addEventListener('mouseup', () => {
+    if (drag && moved) { drag.fixed = true; save(); }
+    drag = null;
+  });
+  const reset = document.getElementById('m-reset');
+  if (reset) reset.addEventListener('click', () => {
+    localStorage.removeItem(storeKey); pos = {};
+    const fitted = fitLayout();
+    nodes.forEach(n => {
+      const f = fitted[n.id];
+      n.fixed = !!f;
+      n.x = f ? f.x : W() / 2 + (Math.random() - 0.5) * 300;
+      n.y = f ? f.y : H() / 2 + (Math.random() - 0.5) * 300;
+    });
+    alpha = 1;
+  });
+
+  function load() {
+    fetch(dataUrl, {credentials: 'same-origin'}).then(r => r.json()).then(build).catch(err => {
+      const tm = document.getElementById('m-time');
+      if (tm) tm.textContent = 'Failed to load data: ' + err;
+    });
+  }
+  load();
+  setInterval(load, 60000);
+  requestAnimationFrame(tick);
+})();
+</script>

@@ -1,0 +1,17 @@
+<div class="mb-2">
+  Overall ({{ rep.days }}d): {% if rep.overall is not None %}{{ rep.overall|floatformat:3 }}%{% else %}—{% endif %}
+  · target {{ rep.target }}% ·
+  {% if rep.breaches %}<span class="text-danger">{{ rep.breaches }} hosts below target</span>{% else %}<span class="text-success">met</span>{% endif %}
+</div>
+<table class="table table-sm mb-0">
+  {% for r in rows %}
+    <tr>
+      <td><a href="{{ r.host.get_absolute_url }}">{{ r.host }}</a></td>
+      <td class="text-end {% if r.ok %}text-success{% else %}text-danger{% endif %}">{{ r.availability|floatformat:3 }}%</td>
+      <td class="text-end text-secondary">{{ r.down_minutes }} min</td>
+    </tr>
+  {% empty %}
+    <tr><td class="text-secondary">Insufficient data</td></tr>
+  {% endfor %}
+</table>
+<div class="mt-1"><a href="{% url 'plugins:netbox_monitor:sla' %}?days={{ rep.days }}&target={{ rep.target }}">Full SLA report <i class="mdi mdi-arrow-right"></i></a></div>

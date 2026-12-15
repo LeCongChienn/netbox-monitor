@@ -1,0 +1,124 @@
+{% extends 'generic/_base.html' %}
+{% load helpers %}
+{# Xem trước file vừa tải lên + xác nhận. Kế hoạch thay đổi tính bằng cách chạy thử trong transaction rồi huỷ. #}
+
+{% block title %}
+  {% if rev.kind == 'update' %}Confirm update · {{ rev.map }}
+  {% elif rev.kind == 'rollback' %}Confirm rollback · {{ rev.map }} → revision #{{ rev.rollback_of.number }}
+  {% else %}Confirm import · {{ rev.file_name }}{% endif %}
+{% endblock %}
+
+{% block subtitle %}
+  <div class="text-secondary">Nothing has been changed yet. Review the changes below, then confirm or discard.</div>
+{% endblock %}
+
+{% block content %}
+<div class="row">
+  <div class="col col-12 col-xl-5">
+    <div class="card">
+      <h2 class="card-header">{% if rev.kind == 'rollback' %}Revision to restore{% else %}Uploaded file{% endif %}</h2>
+      <table class="table table-hover attr-table">
+        <tr><th scope="row">File</th><td>{{ rev.file_name|placeholder }}</td></tr>
+        <tr><th scope="row">Format</th><td>{{ rev.file_format|placeholder }}</td></tr>
+        <tr><th scope="row">Size</th><td>{{ rev.file_size|filesizeformat }}</td></tr>
+        <tr><th scope="row">Nodes / links</th><td>{{ rev.node_count }} / {{ rev.link_count }}</td></tr>
+        {% if rev.map %}
+          <tr><th scope="row">Network map</th><td>{{ rev.map|linkify }}</td></tr>
+          <tr><th scope="row">Site</th><td>{{ rev.map.site|linkify }}</td></tr>
+          <tr><th scope="row">Current revision</th><td>{{ rev.map.current_revision|linkify|placeholder }}</td></tr>
+        {% else %}
+          <tr><th scope="row">Map name</th><td>{{ rev.new_map_name }}</td></tr>
+          <tr><th scope="row">Site</th><td>{% if rev.target_site %}{{ rev.target_site|linkify }}{% else %}{{ rev.new_site_name }} <span class="badge text-bg-green">new</span>{% endif %}</td></tr>
+        {% endif %}
+        <tr><th scope="row">Status of new devices</th><td>{{ opts.status|default:"active"|title }}</td></tr>
+        <tr><th scope="row">Comment</th><td>{{ rev.comment|placeholder }}</td></tr>
+        <tr><th scope="row">Uploaded by</th><td>{{ rev.user }} · {{ rev.created|isodatetime:"minutes" }}</td></tr>
+      </table>
+    </div>
+  </div>
+  <div class="col col-12 col-xl-7">
+    <div class="card">
+      <h2 class="card-header">Changes to apply</h2>
+      {% if error %}
+        <div class="card-body text-danger"><i class="mdi mdi-alert-circle"></i> Preview failed: {{ error }}</div>
+      {% else %}
+        {% include 'netbox_monitor/inc/change_counts.html' with counts=plan.counts %}
+      {% endif %}
+    </div>
+    {% if topo.warnings or plan.warnings %}
+      <div class="card">
+        <h2 class="card-header">Warnings</h2>
+        <ul class="list-group list-group-flush">
+          {% for w in topo.warnings %}<li class="list-group-item"><i class="mdi mdi-alert text-warning"></i> {{ w }}</li>{% endfor %}
+          {% for w in plan.warnings %}<li class="list-group-item"><i class="mdi mdi-alert text-warning"></i> {{ w }}</li>{% endfor %}
+        </ul>
+      </div>
+    {% endif %}
+  </div>
+</div>
+
+{% if plan.changes %}
+  <div class="card">
+    <h2 class="card-header">Change list</h2>
+    {% include 'netbox_monitor/inc/change_list.html' with changes=plan.changes %}
+  </div>
+{% endif %}
+
+{% include 'netbox_monitor/inc/topology_tables.html' with topo=topo %}
+
+{# ---------------------------------------------------------------- xác nhận #}
+<form method="post" class="mt-3">
+  {% csrf_token %}
+  {% if double and step == 0 %}
+    <div class="card border-warning">
+      <h2 class="card-header"><i class="mdi mdi-alert text-warning"></i> Confirmation 1 of 2 · a different network map</h2>
+      <div class="card-body">
+        <p>NetBox already has these network maps, and this file is <strong>different from all of them</strong>:</p>
+        <ul>
+          {% for m in maps %}<li>{{ m|linkify }} · site {{ m.site|linkify }} · {{ m.current_revision.node_count }} nodes, {{ m.current_revision.link_count }} links</li>{% endfor %}
+        </ul>
+        <p class="mb-2">Uploading it creates a <strong>new site "{{ rev.new_site_name }}"</strong> with {{ creates }} new object(s). Existing maps are not changed.
+          If you meant to change one of the maps above, discard this upload and use <em>Update from file</em> on that map.</p>
+        <div class="form-check">
+          <input class="form-check-input" type="checkbox" name="understand" value="1" id="understand" required>
+          <label class="form-check-label" for="understand">Yes, I really want to upload this different map as a new site</label>
+        </div>
+      </div>
+      <div class="card-footer text-end">
+        <button type="submit" name="action" value="discard" class="btn btn-outline-secondary" formnovalidate>Discard upload</button>
+        <button type="submit" name="action" value="confirm1" class="btn btn-warning">Continue</button>
+      </div>
+    </div>
+  {% elif double and step == 1 %}
+    <div class="card border-danger">
+      <h2 class="card-header"><i class="mdi mdi-alert-octagon text-danger"></i> Confirmation 2 of 2 · are you sure?</h2>
+      <div class="card-body">
+        <p>This is the last check. Site <strong>{{ rev.new_site_name }}</strong> and {{ creates }} object(s) will be created in NetBox.</p>
+        <label class="form-label" for="confirm_name">Type the new site name <code>{{ rev.new_site_name }}</code> to confirm</label>
+        <input type="text" class="form-control" name="confirm_name" id="confirm_name" autocomplete="off" required>
+      </div>
+      <div class="card-footer text-end">
+        <button type="submit" name="action" value="discard" class="btn btn-outline-secondary" formnovalidate>Discard upload</button>
+        <button type="submit" name="action" value="apply" class="btn btn-danger" {% if error %}disabled{% endif %}>Upload as new site</button>
+      </div>
+    </div>
+  {% else %}
+    <div class="card {% if deletes %}border-danger{% else %}border-primary{% endif %}">
+      <div class="card-body">
+        {% if deletes %}
+          <p class="text-danger mb-0"><i class="mdi mdi-alert"></i> {{ deletes }} object(s) created by this map earlier will be <strong>deleted</strong>
+          because they are no longer in the diagram. You can roll back afterwards from the map's revision list.</p>
+        {% else %}
+          <p class="mb-0">{{ creates }} object(s) will be created. The previous revision stays available for rollback.</p>
+        {% endif %}
+      </div>
+      <div class="card-footer text-end">
+        <button type="submit" name="action" value="discard" class="btn btn-outline-secondary">Discard</button>
+        <button type="submit" name="action" value="apply" class="btn {% if deletes %}btn-danger{% else %}btn-primary{% endif %}" {% if error %}disabled{% endif %}>
+          {% if rev.kind == 'rollback' %}Roll back{% elif rev.kind == 'update' %}Apply update{% else %}Import{% endif %}
+        </button>
+      </div>
+    </div>
+  {% endif %}
+</form>
+{% endblock %}

@@ -1,0 +1,39 @@
+{% extends 'generic/_base.html' %}
+{# Topology sống của mọi site (hoặc một site): Device/VM/Cluster + cable, màu theo trạng thái giám sát. #}
+{# Sơ đồ nhập từ file (draw.io, Visio...) nằm ở Network maps.                                          #}
+
+{% block title %}Live topology{% endblock %}
+
+{% block controls %}
+  <div class="btn-list">
+    <a href="{% url 'plugins:netbox_monitor:networkmap_list' %}" class="btn btn-outline-secondary"><i class="mdi mdi-map-outline"></i> Network maps</a>
+    {% if perms.netbox_monitor.add_networkmap %}
+      <a href="{% url 'plugins:netbox_monitor:networkmap_add' %}" class="btn btn-primary"><i class="mdi mdi-file-upload-outline"></i> Import from file</a>
+    {% endif %}
+  </div>
+{% endblock %}
+
+{% block content %}
+<div class="card">
+  <h2 class="card-header">
+    Topology
+    <div class="card-actions">
+      <form method="get" class="d-flex gap-2 align-items-center">
+        <select name="site" class="form-select form-select-sm" onchange="this.form.submit()">
+          <option value="">All sites</option>
+          {% for s in sites %}<option value="{{ s.pk }}" {% if s.pk|stringformat:'s' == site_id %}selected{% endif %}>{{ s }}</option>{% endfor %}
+        </select>
+        <div class="form-check form-switch mb-0 text-nowrap">
+          <input class="form-check-input" type="checkbox" name="all" value="1" id="m-all" {% if all %}checked{% endif %} onchange="this.form.submit()">
+          <label class="form-check-label small" for="m-all">Include unmonitored</label>
+        </div>
+        <button type="button" class="btn btn-ghost-secondary btn-sm text-nowrap" id="m-reset" title="Re-run auto layout"><i class="mdi mdi-auto-fix"></i> Re-layout</button>
+      </form>
+    </div>
+  </h2>
+  {% url 'plugins:netbox_monitor:map_data' as base %}
+  {% with data_url=base|add:"?site="|add:site_id|add:"&all="|add:all key="live:"|add:site_id|add:":"|add:all %}
+    {% include 'netbox_monitor/inc/map_canvas.html' with data_url=data_url store_key=key height=680 %}
+  {% endwith %}
+</div>
+{% endblock %}

@@ -1,0 +1,20 @@
+<div class="card">
+  <h2 class="card-header">Available item keys</h2>
+  <div class="card-body">
+    <table class="table table-sm mb-0">
+      <tr><td><code>available</code></td><td>1 = available, 0 = unreachable (all methods)</td></tr>
+      <tr><td><code>icmp.ping</code> / <code>icmp.loss</code> / <code>icmp.rtt</code></td><td>Ping: 1/0, packet loss %, RTT ms</td></tr>
+      <tr><td><code>tcp.port[22]</code> / <code>tcp.rtt</code></td><td>TCP port open 1/0, connect time (ms)</td></tr>
+      <tr><td><code>uptime</code></td><td>Seconds since boot (SNMP / Docker)</td></tr>
+      <tr><td><code>cpu</code> / <code>mem</code></td><td>Utilization %</td></tr>
+      <tr><td><code>disk[/]</code>, <code>disk[C:\]</code></td><td>Utilization % per filesystem</td></tr>
+      <tr><td><code>if.status[eth0]</code></td><td>Operational status of cabled / VM interfaces: 1 up, 0 down</td></tr>
+      <tr><td><code>if.in[eth0]</code> / <code>if.out[eth0]</code></td><td>Throughput (bps)</td></tr>
+      <tr><td><code>if.in_util[eth0]</code> / <code>if.out_util[eth0]</code></td><td>Bandwidth utilization, % of link speed</td></tr>
+      <tr><td><code>if.errors[eth0]</code></td><td>Error packets / min</td></tr>
+      <tr><td><code>temp[...]</code> / <code>fan[...]</code></td><td>Temperature °C, fan rpm (LM-SENSORS / ENTITY-SENSOR MIB)</td></tr>
+      <tr><td><code>docker.health</code> / <code>docker.restarts</code></td><td>Container: 1 healthy / 0 unhealthy, restart count</td></tr>
+    </table>
+    <div class="text-secondary mt-2">Dùng <code>*</code> để khớp mọi giá trị, vd. <code>disk[*]</code>. Xem giá trị thực tế ở <a href="{% url 'plugins:netbox_monitor:latest' %}">Latest data</a>.</div>
+  </div>
+</div>

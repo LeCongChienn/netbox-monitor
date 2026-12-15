@@ -1,0 +1,16 @@
+{# Bảng số lượng thay đổi theo loại đối tượng (counts = {'device_created': n, ...}) #}
+{% load netbox_monitor_tags %}
+<table class="table table-hover">
+  <thead><tr><th>Object</th><th class="text-end">Create</th><th class="text-end">Update</th><th class="text-end">Delete</th><th class="text-end">Unchanged</th></tr></thead>
+  <tbody>
+  {% for r in counts|change_rows %}
+    <tr>
+      <td>{{ r.label }}</td>
+      <td class="text-end">{% if r.created %}<span class="badge text-bg-green">+{{ r.created }}</span>{% else %}<span class="text-secondary">0</span>{% endif %}</td>
+      <td class="text-end">{% if r.updated %}<span class="badge text-bg-blue">~{{ r.updated }}</span>{% else %}<span class="text-secondary">0</span>{% endif %}</td>
+      <td class="text-end">{% if r.deleted %}<span class="badge text-bg-red">−{{ r.deleted }}</span>{% else %}<span class="text-secondary">0</span>{% endif %}</td>
+      <td class="text-end text-secondary">{{ r.unchanged }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>

@@ -1,0 +1,6 @@
+.env
+secrets/
+config.yaml
+tests/
+**/__pycache__
+*.pyc

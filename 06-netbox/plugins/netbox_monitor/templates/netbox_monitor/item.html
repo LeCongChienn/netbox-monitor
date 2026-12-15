@@ -1,0 +1,69 @@
+{% extends 'generic/_base.html' %}
+{# Biểu đồ một item (giống Graph của Zabbix): history thô <= 7 ngày, trend theo giờ cho 30/90 ngày #}
+
+{% block title %}{{ item.name }}{% endblock %}
+
+{% block subtitle %}
+  <div class="text-secondary">
+    {% if host %}<a href="{{ host.get_absolute_url }}monitoring/">{{ host }}</a> · {% endif %}
+    <code>{{ item.key }}</code> · last value {{ last }}
+    {% if item.last_clock %}· {{ item.last_clock|date:"Y-m-d H:i:s" }}{% endif %}
+  </div>
+{% endblock %}
+
+{% block control-buttons %}
+  <div class="btn-group">
+    {% for p in periods %}
+      <a href="?period={{ p }}" class="btn {% if p == period %}btn-primary{% else %}btn-outline-secondary{% endif %}">{{ p }}</a>
+    {% endfor %}
+  </div>
+{% endblock %}
+
+{% block content %}
+<div class="card mb-3">
+  <div class="card-body">
+    {{ chart }}
+    <div class="d-flex gap-4 mt-2 text-secondary">
+      {% if stats %}
+        <span>min {{ stats.min }}</span>
+        <span>avg {{ stats.avg }}</span>
+        <span>max {{ stats.max }}</span>
+      {% endif %}
+      {% if use_trend %}<span>· hourly trends (shaded = min/max)</span>{% endif %}
+      <span>· dashed line = trigger threshold</span>
+    </div>
+  </div>
+</div>
+
+<div class="row">
+  <div class="col-md-5">
+    <div class="card">
+      <h2 class="card-header">Recent values</h2>
+      <table class="table table-sm card-table">
+        {% for clock, value in recent %}
+          <tr><td class="text-secondary">{{ clock|date:"Y-m-d H:i:s" }}</td><td class="text-end">{{ value }}</td></tr>
+        {% empty %}
+          <tr><td class="text-secondary">No data</td></tr>
+        {% endfor %}
+      </table>
+    </div>
+  </div>
+  <div class="col-md-7">
+    <div class="card">
+      <h2 class="card-header">Problems for this item</h2>
+      <table class="table table-sm card-table">
+        {% for p in problems %}
+          <tr>
+            <td><span class="badge text-bg-{{ p.get_severity_color }}">{{ p.get_severity_display }}</span></td>
+            <td><a href="{{ p.get_absolute_url }}">{{ p.name }}</a></td>
+            <td class="text-nowrap">{{ p.started|date:"m-d H:i" }}</td>
+            <td>{% if p.resolved %}<span class="badge text-bg-green">{{ p.duration_display }}</span>{% else %}<span class="badge text-bg-red">Active</span>{% endif %}</td>
+          </tr>
+        {% empty %}
+          <tr><td class="text-secondary">None</td></tr>
+        {% endfor %}
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

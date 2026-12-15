@@ -1,0 +1,9 @@
+{% if chart %}
+<div class="card">
+  <h2 class="card-header">
+    {{ item.name }} <span class="text-secondary">({{ period }})</span>
+    <div class="card-actions"><a href="{% url 'plugins:netbox_monitor:item' pk=item.pk %}">Open graph <i class="mdi mdi-arrow-right"></i></a></div>
+  </h2>
+  <div class="card-body">{{ chart }}</div>
+</div>
+{% endif %}

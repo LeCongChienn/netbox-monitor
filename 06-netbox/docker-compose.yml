@@ -1,0 +1,155 @@
+name: netbox
+
+# Phần cấu hình dùng chung cho netbox và netbox-worker (YAML anchor)
+x-netbox-common: &netbox-common
+  image: my-netbox:${NETBOX_VERSION}
+  env_file: .env
+  restart: unless-stopped
+  # ---- Bảo mật: process NetBox không sửa được mã nguồn/cấu hình trong image, không leo quyền ----
+  read_only: true                # root filesystem chỉ đọc (chỉ volume static/media ghi được)
+  tmpfs:
+    - /tmp                       # gunicorn/python cần chỗ ghi tạm
+  cap_drop: [ALL]                # không cần capability nào (ping dùng ICMP socket không đặc quyền)
+  security_opt:
+    - no-new-privileges:true
+
+# Chống leo quyền cho các container còn lại
+x-hardened: &hardened
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  # ---------- Database ----------
+  postgres:
+    <<: *hardened
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # ---------- Cache + hàng đợi ----------
+  redis:
+    <<: *hardened
+    image: redis:7-alpine
+    restart: unless-stopped
+    # Bắt buộc mật khẩu (REDIS_PASSWORD trong .env, configuration.py cũng đọc biến này)
+    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Thiếu REDIS_PASSWORD trong .env}
+      REDISCLI_AUTH: ${REDIS_PASSWORD}     # cho healthcheck redis-cli
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # ---------- NetBox web (gunicorn) ----------
+  netbox:
+    <<: *netbox-common
+    tmpfs:
+      - /tmp
+      - /opt/netbox/.gunicorn:uid=999,gid=999,mode=0700   # control socket của gunicorn (rootfs chỉ đọc)
+    build:
+      context: .
+      args:
+        NETBOX_VERSION: ${NETBOX_VERSION}
+    volumes:
+      - netbox-static:/opt/netbox/netbox/static
+      - netbox-media:/opt/netbox/netbox/media
+      - ./scripts:/opt/netbox/custom-scripts:ro   # custom script (HealthCheck...), xem SCRIPTS_ROOT
+      - ./plugins:/opt/netbox/plugins:ro          # plugin nội bộ (menu Monitor), xem PLUGINS
+      # widget danh sách trên dashboard tự tải lại mỗi 30s (ghi đè template gốc)
+      - ./templates/objectlist.html:/opt/netbox/netbox/templates/extras/dashboard/widgets/objectlist.html:ro
+      # trang Script không có tab Source (không hiện mã nguồn trên web)
+      - ./templates/script_base.html:/opt/netbox/netbox/templates/extras/script/base.html:ro
+      # khoá SSH của NetBox (credential loại "Key file"), chỉ đọc; trang credential hiện khoá công khai .pub
+      - ./secrets/ssh:/run/secrets/monitor-ssh:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # ---------- Worker chạy tác vụ nền (webhook, script, job) ----------
+  netbox-worker:
+    <<: *netbox-common
+    command: ["python", "manage.py", "rqworker", "high", "default", "low"]
+    environment:
+      SKIP_INIT: "true"          # netbox đã migrate rồi, worker không làm lại
+    volumes:
+      - netbox-media:/opt/netbox/netbox/media
+      - ./scripts:/opt/netbox/custom-scripts:ro   # worker là nơi thực sự chạy script theo lịch
+      - ./plugins:/opt/netbox/plugins:ro          # worker cũng nạp PLUGINS nên phải thấy plugin
+      - ./secrets/ssh:/run/secrets/monitor-ssh:ro # khoá SSH cho HealthCheck / Inventory / Discovery qua SSH
+    healthcheck:
+      disable: true              # healthcheck HTTP trong Dockerfile không áp dụng cho worker
+    depends_on:
+      netbox:
+        condition: service_healthy
+
+  # ---------- Docker API chỉ-đọc cho HealthCheck (mon_method=docker) ----------
+  # Chỉ mở nhóm /containers (GET), chặn mọi lệnh ghi (POST=0 mặc định). Không publish cổng, chỉ trong mạng netbox.
+  docker-proxy:
+    image: tecnativa/docker-socket-proxy:latest
+    restart: unless-stopped
+    environment:
+      CONTAINERS: 1
+      POST: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    read_only: true
+    tmpfs:
+      - /run
+      - /tmp
+      - /var/lib/haproxy
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+  # ---------- Reverse proxy ----------
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx
+      - /var/run
+      - /tmp
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID, NET_BIND_SERVICE]   # master root mở cổng 80 rồi hạ quyền worker
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "${NETBOX_HTTP_PORT:-8888}:80"   # truy cập: http://localhost:8888 (đổi cổng: NETBOX_HTTP_PORT)
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - netbox-static:/opt/netbox/netbox/static:ro
+    depends_on:
+      netbox:
+        condition: service_healthy
+    networks:
+      default:
+      labnet:
+        aliases:
+          - netbox-web
+          
+volumes:
+  postgres-data:
+  redis-data:
+  netbox-static:
+  netbox-media:
+
+networks:
+  labnet:
+    external: true

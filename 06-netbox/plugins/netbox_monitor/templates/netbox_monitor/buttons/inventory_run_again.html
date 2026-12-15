@@ -1,0 +1,9 @@
+{% if perms.netbox_monitor.add_inventoryrun and object.status != 'queued' and object.status != 'running' %}
+<form method="post" action="{% url 'plugins:netbox_monitor:inventory_run' %}" class="d-inline">
+  {% csrf_token %}
+  <input type="hidden" name="mode" value="{{ object.mode }}">
+  <input type="hidden" name="follow" value="1">
+  {% for s in object.sources.all %}<input type="hidden" name="source" value="{{ s.pk }}">{% endfor %}
+  <button type="submit" class="btn btn-primary"><i class="mdi mdi-replay"></i> {{ label }}</button>
+</form>
+{% endif %}

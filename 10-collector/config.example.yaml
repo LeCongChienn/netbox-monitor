@@ -1,0 +1,87 @@
+# Cấu hình mẫu cho hệ thống THẬT (copy thành config.yaml rồi sửa).
+# KHÔNG ghi mật khẩu / token ở đây: chỉ ghi TÊN biến (`*_env`) -> collector đọc env, rồi file
+# /run/secrets/<tên biến viết thường> (thư mục ./secrets), hoặc `*_keyring: "service/user"`.
+
+netbox:
+  url: https://netbox.example.local       # hoặc http://netbox-web khi chạy cùng labnet
+  token_env: NETBOX_TOKEN                  # token của user sync-bot (lệnh bootstrap tạo)
+  verify_tls: true
+  timeout: 30
+
+run:
+  dry_run: true          # KHOÁ AN TOÀN: true = cấm --apply. Đổi false sau khi đã xem vài báo cáo dry-run.
+  stale_after: 3         # không thấy N lần liên tiếp -> gắn tag stale (không bao giờ xoá)
+  state_dir: /data
+  max_workers: 2         # số BMC quét song song (mỗi BMC đúng 1 phiên)
+  exclude:               # regex (không phân biệt hoa thường) trên tên / serial / IP / UUID
+    - '^vCLS-'           # VM hệ thống của vSphere Cluster Services
+    - '^template-'
+    # - '^10\.20\.99\.'
+
+defaults:
+  site: dc1              # slug site gán cho thiết bị MỚI (người sửa lại sau; collector không đổi site đã có)
+  server_role: server
+  chassis_role: blade-chassis
+  vm_role: null          # slug role cho VM mới (vd virtual-machine), null = để trống
+  tenant: null
+
+# auto = tự áp dụng | review = chờ `collector approve` | off = không làm
+policy:
+  device_create: review
+  cluster_create: review
+  bay_assign: review
+  vm_create: auto
+  vm_update: auto
+  cable: off             # review: đề xuất cable khi switch + cổng LLDP đã có trong NetBox
+
+sources:
+  # ---- VMware vCenter / ESXi: user có role "Read-only" ở cấp vCenter (propagate). 1 phiên/lần chạy, luôn logout.
+  vcenter:
+    - name: vc01
+      url: https://vc01.example.local
+      username_env: VC01_USER
+      password_env: VC01_PASSWORD
+      verify_tls: true
+      # site: dc1        # site cho cluster mới của nguồn này
+
+  # ---- Proxmox VE: API token gắn role PVEAuditor trên "/" (không cần mật khẩu, không có phiên)
+  #      pveum user add sync@pve; pveum acl modify / -user sync@pve -role PVEAuditor
+  #      pveum user token add sync@pve collector --privsep 0
+  proxmox:
+    - name: pve-dc1
+      url: https://pve1.example.local:8006
+      token_id: sync@pve!collector
+      token_secret_env: PVE_DC1_TOKEN
+      verify_tls: true
+      guest_agent: false # true = hỏi IP qua QEMU guest agent (chạm vào guest) -> mặc định TẮT
+
+  # ---- BMC Redfish: Dell iDRAC 8/9, HPE iLO 4/5/6, Lenovo XCC. User ReadOnly (Operator không cần).
+  redfish:
+    defaults:            # áp cho mọi target nếu target không ghi đè
+      username_env: BMC_USER
+      password_env: BMC_PASSWORD
+      verify_tls: false  # BMC thường dùng cert tự ký; đặt true khi đã có CA nội bộ
+      delay: 0.5         # giây giữa 2 request tới cùng BMC
+      timeout: 20
+    targets:
+      - address: 10.10.0.11
+      - address: 10.10.0.12
+        site: dc2        # ghi đè site cho máy mới
+      - address: ilo-db01.example.local
+        username_env: ILO_USER
+        password_env: ILO_PASSWORD
+
+  # ---- Chassis blade (khe -> blade): Dell MX7000 (OME-M Redfish), Lenovo CMM/XCC chassis, HPE OneView
+  chassis:
+    - name: mx7000-a
+      kind: redfish
+      url: https://10.10.0.50
+      username_env: OMEM_USER
+      password_env: OMEM_PASSWORD
+      verify_tls: false
+    - name: oneview
+      kind: oneview
+      url: https://oneview.example.local
+      username_env: OV_USER
+      password_env: OV_PASSWORD
+      # domain: LOCAL

@@ -1,0 +1,139 @@
+{% extends 'generic/_base.html' %}
+{% load helpers %}
+{# Phủ giám sát: mọi Device/VM của NetBox, đang giám sát hay chưa, vì sao, cấu hình được phân giải từ đâu.      #}
+{# Bố cục giống trang danh sách của NetBox: tab Results / Filters, bảng có ô chọn + thao tác hàng loạt bên dưới. #}
+
+{% block title %}Monitoring coverage{% endblock %}
+
+{% block subtitle %}
+  <div class="text-secondary">{{ pct }}% of Devices/VMs monitored · precedence: custom field → tag job → monitoring profile → default</div>
+{% endblock %}
+
+{% block controls %}
+  <div class="btn-list">
+    <a href="{% url 'plugins:netbox_monitor:tagjob_list' %}" class="btn btn-outline-secondary"><i class="mdi mdi-tag-arrow-right-outline"></i> Tag jobs</a>
+    <a href="{% url 'plugins:netbox_monitor:monitorprofile_list' %}" class="btn btn-outline-secondary"><i class="mdi mdi-file-cog-outline"></i> Monitoring profiles</a>
+    {% if perms.netbox_monitor.add_monitorprofile %}<a href="{% url 'plugins:netbox_monitor:monitorprofile_add' %}" class="btn btn-primary"><i class="mdi mdi-plus-thick"></i> Add profile</a>{% endif %}
+  </div>
+{% endblock %}
+
+{% block tabs %}
+  <ul class="nav nav-tabs" role="tablist">
+    <li class="nav-item" role="presentation">
+      <button class="nav-link active" id="cov-results-tab" data-bs-toggle="tab" data-bs-target="#cov-results" type="button" role="tab">
+        Results <span class="badge text-bg-secondary">{{ shown }}</span>
+      </button>
+    </li>
+    <li class="nav-item" role="presentation">
+      <button class="nav-link" id="cov-filters-tab" data-bs-toggle="tab" data-bs-target="#cov-filters" type="button" role="tab">
+        Filters {% if g.q or g.site or g.kind or g.state or g.method or g.profile %}<span class="badge text-bg-primary">on</span>{% endif %}
+      </button>
+    </li>
+  </ul>
+{% endblock %}
+
+{% block content %}
+<div class="tab-content">
+  {# ------------------------------------------------------------ Results #}
+  <div class="tab-pane show active" id="cov-results" role="tabpanel">
+    {% if not has_profiles %}
+      <div class="alert alert-info" role="alert">
+        <i class="mdi mdi-information-outline"></i>
+        Chưa có hồ sơ giám sát nào đang bật: chỉ máy gắn tag của <a href="{% url 'plugins:netbox_monitor:tagjob_list' %}">tag job</a> Monitor được giám sát.
+        Tạo <a href="{% url 'plugins:netbox_monitor:monitorprofile_add' %}">Monitoring profile</a> (Auto-enroll) để tự đưa cả nhóm thiết bị vào giám sát.
+      </div>
+    {% endif %}
+
+    <div class="row row-cards mb-3">
+      {% for key, label, color, n in counts %}
+        <div class="col-6 col-md">
+          <a href="?state={{ key }}" class="card card-sm card-link text-reset {% if g.state == key %}border-primary{% endif %}">
+            <div class="card-body">
+              <div class="text-secondary"><span class="badge text-bg-{{ color }} me-1">&nbsp;</span>{{ label }}</div>
+              <div class="h3 mb-0">{{ n }}</div>
+            </div>
+          </a>
+        </div>
+      {% endfor %}
+      <div class="col-12 col-md-3">
+        <div class="card card-sm"><div class="card-body">
+          <div class="text-secondary">Methods in use</div>
+          {% for m, n in methods %}<div class="d-flex justify-content-between"><span>{{ m }}</span>{{ n }}</div>{% empty %}{{ ''|placeholder }}{% endfor %}
+        </div></div>
+      </div>
+    </div>
+
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="return_url" value="{{ request.get_full_path }}">
+      <div class="card">
+        <div class="table-responsive">
+          <table class="table table-hover object-list">
+            <thead><tr>
+              <th style="width:1%"><input type="checkbox" class="form-check-input" title="Select all" onclick="document.querySelectorAll('.cov-pk').forEach(c => c.checked = this.checked)"></th>
+              <th>Name</th><th>Type</th><th>Site</th><th>Monitoring</th><th>Method</th><th>Address</th><th>Profile</th><th>Current status</th><th></th>
+            </tr></thead>
+            <tbody>
+            {% for c in rows %}
+              <tr>
+                <td><input type="checkbox" class="form-check-input cov-pk" name="pk_{% if c.kind == 'device' %}dev{% else %}vm{% endif %}" value="{{ c.obj.pk }}"></td>
+                <td><a href="{{ c.obj.get_absolute_url }}{% if c.monitored %}monitoring/{% endif %}">{{ c.obj }}</a>{% if c.zabbix %} <span class="badge text-bg-red" title="Synced to Zabbix">Z</span>{% endif %}
+                  <div class="text-secondary small">{{ c.obj.role|default:"" }}{% if c.obj.platform %} · {{ c.obj.platform }}{% endif %}</div></td>
+                <td>{% if c.kind == 'device' %}Device{% else %}VM{% endif %}</td>
+                <td>{{ c.obj.site|linkify|placeholder }}</td>
+                <td><span class="badge text-bg-{{ c.state_color }}">{{ c.state_label }}</span>
+                  {% if c.monitored %}<div class="text-secondary small">via {% if c.tag_job %}tag job {{ c.tag_job.tag }}{% elif c.source == 'tag' %}tag monitor{% else %}profile{% endif %}</div>
+                  {% else %}<div class="text-secondary small" style="max-width:280px">{{ c.reason }}</div>{% endif %}</td>
+                <td>{{ c.method_label }}{% if c.uses_snmp %}<div class="text-secondary small">SNMP v{{ c.snmp.version }} · {{ c.snmp.name }}</div>{% endif %}</td>
+                <td>{{ c.address|placeholder }}<div class="text-secondary small">{{ c.origin.address }}</div></td>
+                <td>{{ c.profile|linkify|placeholder }}</td>
+                <td style="max-width:260px">{% if c.monitored %}{{ c.obj.custom_field_data.mon_message|default:"Pending first check"|truncatechars:90 }}{% else %}{{ ''|placeholder }}{% endif %}</td>
+                <td class="text-end text-nowrap"><a href="{% url 'plugins:netbox_monitor:host_test' kind=c.kind pk=c.obj.pk %}?return_url={{ request.get_full_path|urlencode }}" class="btn btn-sm btn-outline-primary" title="Connectivity test with the resolved configuration"><i class="mdi mdi-lan-check"></i> Test</a></td>
+              </tr>
+            {% empty %}
+              <tr><td colspan="10" class="text-center text-secondary py-3">No objects match the filter.</td></tr>
+            {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <div class="card-footer d-flex flex-wrap gap-2 align-items-center">
+          <span class="text-secondary me-auto">{{ shown }} of {{ total }} objects{% if shown > limit %} (showing first {{ limit }}){% endif %}</span>
+          <span class="text-secondary">Selected:</span>
+          {{ bulk_form.action }}
+          {{ bulk_form.tag_job }}
+          {{ bulk_form.method }}
+          <button type="submit" class="btn btn-warning btn-sm"><i class="mdi mdi-check-all"></i> Apply</button>
+        </div>
+      </div>
+    </form>
+  </div>
+
+  {# ------------------------------------------------------------ Filters #}
+  <div class="tab-pane" id="cov-filters" role="tabpanel">
+    <div class="row mb-3">
+      <div class="col col-md-8 offset-md-2">
+        <form method="get" class="card">
+          <div class="card-body">
+            <div class="row mb-3"><label class="col-sm-3 col-form-label text-lg-end" for="f-q">Search</label>
+              <div class="col"><input type="text" id="f-q" name="q" value="{{ g.q|default:'' }}" class="form-control" placeholder="Name or address"></div></div>
+            <div class="row mb-3"><label class="col-sm-3 col-form-label text-lg-end">Site</label>
+              <div class="col"><select name="site" class="form-select"><option value="">---------</option>{% for s in sites %}<option value="{{ s.pk }}" {% if g.site == s.pk|stringformat:'s' %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></div></div>
+            <div class="row mb-3"><label class="col-sm-3 col-form-label text-lg-end">Type</label>
+              <div class="col"><select name="kind" class="form-select"><option value="">---------</option><option value="device" {% if g.kind == 'device' %}selected{% endif %}>Device</option><option value="vm" {% if g.kind == 'vm' %}selected{% endif %}>Virtual machine</option></select></div></div>
+            <div class="row mb-3"><label class="col-sm-3 col-form-label text-lg-end">Monitoring</label>
+              <div class="col"><select name="state" class="form-select"><option value="">---------</option>{% for k, l in states %}<option value="{{ k }}" {% if g.state == k %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div></div>
+            <div class="row mb-3"><label class="col-sm-3 col-form-label text-lg-end">Method</label>
+              <div class="col"><select name="method" class="form-select"><option value="">---------</option>{% for k, l in method_choices %}<option value="{{ k }}" {% if g.method == k %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div></div>
+            <div class="row mb-3"><label class="col-sm-3 col-form-label text-lg-end">Profile</label>
+              <div class="col"><select name="profile" class="form-select"><option value="">---------</option>{% for p in profiles %}<option value="{{ p.pk }}" {% if g.profile == p.pk|stringformat:'s' %}selected{% endif %}>{{ p }}</option>{% endfor %}</select></div></div>
+          </div>
+          <div class="card-footer text-end">
+            <a href="?" class="btn btn-outline-danger"><i class="mdi mdi-backspace"></i> Reset</a>
+            <button type="submit" class="btn btn-primary"><i class="mdi mdi-magnify"></i> Search</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

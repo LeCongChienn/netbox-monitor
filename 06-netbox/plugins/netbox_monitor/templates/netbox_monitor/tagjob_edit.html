@@ -1,0 +1,32 @@
+{% extends 'generic/object_edit.html' %}
+{# Form Tag job: chỉ hiện nhóm cấu hình của loại job đang chọn (Monitor / Inventory / Maintenance) #}
+{% block content %}
+{{ block.super }}
+<script>
+(function () {
+  var groups = {monitor: 'id_method', inventory: 'id_interval', maintenance: 'id_maintenance_mode'};
+  var sel = document.getElementById('id_job_type');
+  if (!sel) return;
+  function group(id) { var el = document.getElementById(id); return el ? el.closest('.field-group') : null; }
+  function sync() {
+    Object.keys(groups).forEach(function (k) {
+      var g = group(groups[k]);
+      if (g) g.style.display = (sel.value === k) ? '' : 'none';
+    });
+    // SSH credential nằm trong nhóm Monitor nhưng Inventory cũng cần -> chuyển sang nhóm đang hiện
+    var row = document.getElementById('id_ssh_credential');
+    row = row ? row.closest('.row') : null;
+    var target = group(sel.value === 'inventory' ? 'id_interval' : 'id_method');
+    if (row && target && sel.value !== 'maintenance') {
+      var heading = target.querySelector('h2');
+      var anchor = heading ? heading.closest('.row') : null;
+      if (anchor && anchor.nextSibling !== row) anchor.after(row);
+    }
+  }
+  sel.addEventListener('change', sync);
+  // TomSelect phát sự kiện change trên <select> gốc
+  document.addEventListener('DOMContentLoaded', sync);
+  sync();
+})();
+</script>
+{% endblock content %}

@@ -1,0 +1,8 @@
+<div class="card">
+  <h2 class="card-header">Change list</h2>
+  {% if object.result.changes %}
+    {% include 'netbox_monitor/inc/change_list.html' with changes=object.result.changes %}
+  {% else %}
+    <div class="card-body text-secondary">No objects were created, updated or deleted by this revision.</div>
+  {% endif %}
+</div>

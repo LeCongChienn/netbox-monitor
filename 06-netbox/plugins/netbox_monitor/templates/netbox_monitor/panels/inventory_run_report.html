@@ -1,0 +1,15 @@
+{% if object.report or object.log %}
+<div class="card">
+  <h2 class="card-header">Report &amp; log</h2>
+  <div class="card-body">
+    {% if object.report %}
+      <details class="mb-2"><summary class="fw-bold">Full report (Markdown)</summary>
+        <pre class="mt-2 small" style="max-height: 30rem; overflow:auto">{{ object.report }}</pre></details>
+    {% endif %}
+    {% if object.log %}
+      <details><summary class="fw-bold">Collector log</summary>
+        <pre class="mt-2 small" style="max-height: 30rem; overflow:auto">{{ object.log }}</pre></details>
+    {% endif %}
+  </div>
+</div>
+{% endif %}

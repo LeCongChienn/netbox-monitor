@@ -1,0 +1,66 @@
+{% extends 'generic/_base.html' %}
+{% load render_table from django_tables2 %}
+{# Duyệt thay đổi của inventory collector: chọn dòng -> Approve / Reject (áp dụng ở lần chạy Apply kế tiếp) #}
+
+{% block title %}Pending approvals{% endblock %}
+
+{% block subtitle %}
+  <div class="text-secondary">
+    Changes the collector will only make after a human approves them (policy <em>Needs approval</em> in
+    <a href="{% url 'plugins:netbox_monitor:inventory_settings' %}">settings</a>).
+    {% if last %}Latest run: <a href="{{ last.get_absolute_url }}">#{{ last.pk }}</a>, {{ last.finished|timesince }} ago.{% endif %}
+  </div>
+{% endblock %}
+
+{% block control-buttons %}
+  <a href="{% url 'plugins:netbox_monitor:inventory_decisions' %}" class="btn btn-outline-secondary"><i class="mdi mdi-history"></i> Decisions</a>
+  <a href="{% url 'plugins:netbox_monitor:inventory' %}" class="btn btn-outline-secondary"><i class="mdi mdi-view-dashboard-outline"></i> Inventory sync</a>
+{% endblock %}
+
+{% block content %}
+{% if kinds %}
+  <div class="mb-2 d-flex flex-wrap gap-1">
+    <a href="?" class="badge {% if not kind %}bg-primary text-white{% else %}bg-secondary-lt{% endif %}">All</a>
+    {% for k, label, n in kinds %}
+      <a href="?kind={{ k }}" class="badge {% if kind == k %}bg-primary text-white{% else %}bg-secondary-lt{% endif %}">{{ label }} · {{ n }}</a>
+    {% endfor %}
+  </div>
+{% endif %}
+
+<form method="post" action="{% url 'plugins:netbox_monitor:inventory_decide' %}">
+  {% csrf_token %}
+  <div class="card">
+    <div class="card-header d-flex align-items-center flex-wrap gap-2">
+      <h2 class="card-title mb-0">Waiting for approval <span class="badge bg-yellow-lt">{{ table.paginator.count|default:table.rows|length }}</span></h2>
+      {% if perms.netbox_monitor.add_inventorydecision and table.rows|length %}
+        <div class="ms-auto d-flex align-items-center gap-2 flex-wrap">
+          {% if settings.allow_apply %}
+            <label class="form-check mb-0"><input class="form-check-input" type="checkbox" name="apply_now" value="1" checked>
+              <span class="form-check-label">Apply right away</span></label>
+          {% endif %}
+          <button type="submit" name="decision" value="approved" class="btn btn-green"><i class="mdi mdi-check-bold"></i> Approve selected</button>
+          <button type="submit" name="decision" value="rejected" class="btn btn-outline-secondary"
+                  title="The collector will skip this change from now on (undo in Decisions)"><i class="mdi mdi-close"></i> Reject selected</button>
+        </div>
+      {% endif %}
+    </div>
+    {% if table.rows|length %}
+      <div class="table-responsive">{% render_table table 'inc/table.html' %}</div>
+      {% include 'inc/paginator.html' with paginator=table.paginator page=table.page %}
+    {% else %}
+      <div class="card-body text-center text-secondary py-5">
+        <i class="mdi mdi-check-all fs-1 text-success"></i>
+        <div>Nothing is waiting for approval.</div>
+      </div>
+    {% endif %}
+  </div>
+</form>
+
+{% if attention_count %}
+  <div class="card mt-3">
+    <div class="card-header"><h2 class="card-title mb-0">Needs attention in run #{{ last.pk }} <span class="badge bg-orange-lt">{{ attention_count }}</span></h2></div>
+    <div class="card-body pb-0 text-secondary small">Things the collector will not change by itself (e.g. hypervisor host not in NetBox, IP owned by another object). Fix them in NetBox, the next run picks it up.</div>
+    <div class="table-responsive">{% render_table attention 'inc/table.html' %}</div>
+  </div>
+{% endif %}
+{% endblock %}

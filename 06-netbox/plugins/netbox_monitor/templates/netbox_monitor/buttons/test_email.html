@@ -1,0 +1,7 @@
+{# Nút "Send test email" trên trang Action: POST (có CSRF) tới view action_test_email #}
+<form method="post" action="{{ url }}" class="d-inline">
+  <input type="hidden" name="csrfmiddlewaretoken" value="{{ csrf }}">
+  <button type="submit" class="btn btn-cyan" title="Gửi ngay một email thử tới mọi người nhận của action này (Additional emails + contact có Contact role)">
+    <i class="mdi mdi-email-fast-outline" aria-hidden="true"></i> {{ label }}
+  </button>
+</form>

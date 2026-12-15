@@ -1,0 +1,27 @@
+# ---- Secret: KHÔNG BAO GIỜ đưa lên git (install.sh tự sinh trên máy mới) ----
+.env
+*.env
+!.env.example
+**/secrets/
+*.key
+*.pem
+id_*
+
+# ---- Dữ liệu / backup của từng máy ----
+06-netbox/backups/
+*.sql
+*.sql.gz
+*.tgz
+*.tar.gz
+
+# ---- Mã băm toàn vẹn: gắn với từng máy, tạo lại bằng: bash security/check.sh --update ----
+security/manifest.sha256
+
+# ---- Rác ----
+__pycache__/
+*.pyc
+.vscode/
+.idea/
+*.swp
+*.bak
+*.bak-*

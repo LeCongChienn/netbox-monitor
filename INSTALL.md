@@ -1,0 +1,48 @@
+# Cài lab NetBox (đã tuỳ biến) lên máy mới
+
+Repo chỉ chứa **mã nguồn + cấu hình**. Secret (`.env`, khoá SSH, token) và dữ liệu **không** có trong repo:
+`install.sh` tự sinh secret mới, NetBox khởi tạo DB trống và plugin `netbox_monitor` tự tạo cấu hình mặc định
+(tag job, template, trigger, hồ sơ giám sát, SSH credential...).
+
+## Yêu cầu máy mới
+- Ubuntu 22.04/24.04 (VM thường hoặc WSL2), 4 vCPU, 8 GB RAM, 30 GB đĩa
+- Docker Engine + Docker Compose v2, user nằm trong nhóm `docker`
+- `git`, `openssl`, `ssh-keygen` (gói `openssh-client`), quyền `sudo`
+- Internet lúc build (image NetBox tải mã nguồn NetBox v4.7.5 từ GitHub)
+
+```bash
+# Cài Docker nhanh (Ubuntu)
+curl -fsSL https://get.docker.com | sudo sh
+sudo usermod -aG docker $USER && newgrp docker
+```
+
+## Cài đặt
+```bash
+git clone <địa chỉ repo> docker-lab      # clone NGAY TRONG Linux, không clone qua Windows (lỗi CRLF)
+cd docker-lab
+bash install.sh                 # chỉ NetBox  -> http://<IP>:8888
+bash install.sh --all           # + Zabbix (:8081), DNS nội bộ, reverse proxy (:80), inventory collector
+```
+Tuỳ chọn: `--ip <IP>` (mặc định tự dò), `--with-cron` (backup DB 02:15 hằng ngày), `--no-start`.
+
+Đăng nhập: user `admin`, mật khẩu xem bằng `grep DJANGO_SUPERUSER_PASSWORD 06-netbox/.env` → đổi ngay.
+
+## Sau khi cài
+| Việc | Ở đâu |
+|---|---|
+| Email cảnh báo, Zabbix API token, Telegram | bỏ comment trong `06-netbox/.env` → `cd 06-netbox && docker compose up -d` |
+| Truy cập bằng tên `netbox.lab.internal` | trỏ DNS máy client về IP máy này (cần `--all`) |
+| Khoá SSH giám sát agentless | Monitor → Settings → Credentials (SSH): hiện khoá công khai + lệnh mẫu cho máy đích |
+| Kiểm tra bảo mật sau mỗi lần sửa | `bash security/check.sh` rồi `bash security/check.sh --update` |
+
+## Cập nhật bản mới từ repo
+```bash
+git pull
+cd 06-netbox && docker compose up -d --build netbox netbox-worker   # khi đổi Dockerfile / configuration.py
+# chỉ đổi plugin / script: docker compose restart netbox netbox-worker
+bash ../security/check.sh --update
+```
+
+## Không đưa lên git
+`.env`, `*/secrets/`, `06-netbox/backups/`, `security/manifest.sha256` (đã có trong `.gitignore`).
+Repo nên để **private**.

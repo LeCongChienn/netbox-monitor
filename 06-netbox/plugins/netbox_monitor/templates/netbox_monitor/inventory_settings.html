@@ -1,0 +1,23 @@
+{% extends 'generic/object_edit.html' %}
+{# Cài đặt Inventory sync (một dòng duy nhất) + giải thích ngắn từng nhóm #}
+{% block title %}Inventory sync settings{% endblock %}
+{% block content %}
+<div class="alert alert-info">
+  <i class="mdi mdi-information-outline"></i>
+  The collector only <strong>reads</strong> from vCenter / Proxmox / BMCs. Here you decide what it may <strong>write</strong> into NetBox:
+  keep <em>Allow writing</em> off until a few dry-run reports look right. It never deletes anything; objects that disappear get the tag <code>stale</code>.
+  Fields owned by people (site, rack, role, tenant, name, comments) are only filled when the collector creates an object.
+</div>
+{{ block.super }}
+<script>
+(function () {
+  var sel = document.getElementById('id_schedule_interval');
+  function sync() {
+    var hour = document.getElementById('id_schedule_hour');
+    var row = hour ? hour.closest('.row') : null;
+    if (row && sel) row.style.display = (sel.value === '24') ? '' : 'none';
+  }
+  if (sel) { sel.addEventListener('change', sync); document.addEventListener('DOMContentLoaded', sync); sync(); }
+})();
+</script>
+{% endblock content %}

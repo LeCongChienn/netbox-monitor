@@ -1,0 +1,6 @@
+{% extends 'generic/object_list.html' %}
+{# Danh sách lần chạy inventory + nút chạy ngay #}
+{% block extra_controls %}
+  {% include 'netbox_monitor/inc/autorefresh.html' with seconds=15 %}
+  {% include 'netbox_monitor/inc/inventory_run_buttons.html' with settings=settings %}
+{% endblock %}

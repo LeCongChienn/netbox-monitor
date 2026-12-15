@@ -1,0 +1,10 @@
+{# Trang Network map: sơ đồ sống (màu theo trạng thái giám sát), bố cục theo file gốc #}
+<div class="card">
+  <h2 class="card-header">
+    Map
+    <div class="card-actions">
+      <button type="button" class="btn btn-ghost-secondary btn-sm" id="m-reset" title="Restore the layout of the diagram file"><i class="mdi mdi-backup-restore"></i> Reset layout</button>
+    </div>
+  </h2>
+  {% include 'netbox_monitor/inc/map_canvas.html' with data_url=map_data_url store_key=object.pk height=600 %}
+</div>

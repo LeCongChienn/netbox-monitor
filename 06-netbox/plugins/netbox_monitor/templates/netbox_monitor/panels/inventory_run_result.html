@@ -1,0 +1,52 @@
+{# Lần chạy: kết quả theo nguồn + số thay đổi theo trạng thái #}
+{% if object.status == 'queued' or object.status == 'running' %}
+  <div class="card">
+    <div class="card-body d-flex align-items-center">
+      <div class="spinner-border text-blue me-3" role="status"></div>
+      <div class="flex-fill">
+        {% if object.status == 'queued' %}Waiting for the collector to pick this run up
+          {% if not settings.collector_online %}<div class="text-danger small">The collector is offline: <code>cd 10-collector &amp;&amp; docker compose up -d</code></div>{% endif %}
+        {% else %}Collecting (read-only) and comparing with NetBox…{% endif %}
+      </div>
+      {% include 'netbox_monitor/inc/autorefresh.html' with seconds=5 %}
+    </div>
+  </div>
+{% endif %}
+{% if results %}
+<div class="card">
+  <h2 class="card-header">Sources</h2>
+  <table class="table table-hover card-table">
+    <thead><tr><th>Source</th><th>Status</th><th>Found</th></tr></thead>
+    <tbody>
+    {% for r in results %}
+      <tr>
+        <td>{% if r.source %}<a href="{{ r.source.get_absolute_url }}">{{ r.source.name }}</a>{% else %}{{ r.name|default:r.id }}{% endif %}</td>
+        <td>
+          {% if r.status == 'ok' %}<span class="badge bg-green-lt"><span class="status-dot status-green me-1"></span>OK</span>
+          {% elif r.status == 'auth' %}<span class="badge bg-red-lt"><span class="status-dot status-red me-1"></span>Auth error</span>
+          {% elif r.status == 'skipped' %}<span class="badge bg-secondary-lt">Not reached</span>
+          {% else %}<span class="badge bg-red-lt"><span class="status-dot status-red me-1"></span>Failed</span>{% endif %}
+          {% if r.message %}<div class="small text-secondary">{{ r.message }}</div>{% endif %}
+        </td>
+        <td class="small">{% for k, v in r.counts.items %}{{ v }} {{ k }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% if groups %}
+<div class="card">
+  <h2 class="card-header">Changes</h2>
+  <div class="card-body d-flex flex-wrap gap-2">
+    {% for g in groups %}
+      <a href="#changes-{{ g.status }}" class="badge bg-{{ g.color }}-lt fs-5">{{ g.count }} {{ g.label|lower }}</a>
+    {% endfor %}
+  </div>
+  {% if pending_open %}
+    <div class="card-footer"><i class="mdi mdi-clipboard-check-outline text-warning"></i>
+      {{ pending_open }} change{{ pending_open|pluralize }} from this run still wait for approval —
+      <a href="{% url 'plugins:netbox_monitor:inventory_pending' %}">review them</a>.</div>
+  {% endif %}
+</div>
+{% endif %}

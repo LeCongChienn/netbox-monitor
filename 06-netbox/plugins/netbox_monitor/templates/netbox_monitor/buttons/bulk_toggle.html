@@ -1,0 +1,8 @@
+<div class="btn-group" role="group" aria-label="Enable / disable selected">
+  <button type="submit" {% formaction %}="{{ url }}?enabled=1{% if url_params %}&{{ url_params.urlencode }}{% endif %}" class="btn btn-outline-green">
+    <i class="mdi mdi-play-circle-outline" aria-hidden="true"></i> Enable
+  </button>
+  <button type="submit" {% formaction %}="{{ url }}?enabled=0{% if url_params %}&{{ url_params.urlencode }}{% endif %}" class="btn btn-outline-secondary">
+    <i class="mdi mdi-pause-circle-outline" aria-hidden="true"></i> Disable
+  </button>
+</div>

@@ -1,0 +1,21 @@
+{# Trang nguồn inventory: secret đặt ở đâu + collector được phép làm gì #}
+<div class="card">
+  <h2 class="card-header">How this source is read</h2>
+  <div class="card-body small">
+    <p class="mb-2"><i class="mdi mdi-key-variant text-secondary"></i> Password / token secret: file
+      <code>{{ object.secret_file }}</code> on the collector host (mode 600). NetBox never stores it.</p>
+    <ul class="mb-0 ps-3">
+      {% if object.kind == 'vcenter' %}
+        <li>One vSphere session per run, only the needed properties, always logged out.</li>
+        <li>No guest operations, no power / snapshot / migrate calls.</li>
+      {% elif object.kind == 'proxmox' %}
+        <li>API token, GET requests only (role PVEAuditor is enough).</li>
+        <li>Guest agent: {% if object.guest_agent %}<strong>on</strong> (asks running VMs for their IPs){% else %}off (IPs from cloud-init / LXC config){% endif %}.</li>
+      {% else %}
+        <li>One session per run, deleted at the end; {{ object.delay }} s between requests.</li>
+        <li>Power, reset, BIOS / firmware changes, log and TSR / AHS export are blocked.</li>
+      {% endif %}
+      <li>Wrong password or missing permission → the whole run stops at once (no retry, nothing written), so accounts are never locked out by retries.</li>
+    </ul>
+  </div>
+</div>

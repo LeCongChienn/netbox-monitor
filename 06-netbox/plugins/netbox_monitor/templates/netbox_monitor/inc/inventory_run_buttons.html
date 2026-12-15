@@ -1,0 +1,32 @@
+{% comment %}
+  Nút chạy inventory sync (POST). Tham số: source (pk, tuỳ chọn), settings, test (hiện nút Test connection), follow.
+{% endcomment %}
+{% if perms.netbox_monitor.add_inventoryrun %}
+<form method="post" action="{% url 'plugins:netbox_monitor:inventory_run' %}" class="d-inline-flex gap-1 flex-wrap">
+  {% csrf_token %}
+  <input type="hidden" name="return_url" value="{{ request.get_full_path }}">
+  {% if source %}<input type="hidden" name="source" value="{{ source.pk }}">{% endif %}
+  {% if follow %}<input type="hidden" name="follow" value="1">{% endif %}
+  {% if test %}
+    <button type="submit" name="mode" value="test" class="btn btn-outline-secondary"
+            title="Chỉ đăng nhập + đọc thử (không đối chiếu, không ghi gì)">
+      <i class="mdi mdi-lan-connect"></i> Test connection
+    </button>
+  {% endif %}
+  <button type="submit" name="mode" value="dry_run" class="btn btn-cyan"
+          title="Thu thập + so sánh với NetBox, chỉ báo cáo, KHÔNG ghi gì">
+    <i class="mdi mdi-magnify-scan"></i> {% if source %}Dry-run this source{% else %}Run dry-run{% endif %}
+  </button>
+  {% if settings.allow_apply %}
+    <button type="submit" name="mode" value="apply" class="btn btn-purple"
+            title="Thu thập + ghi thay đổi được phép tự động / đã duyệt vào NetBox"
+            onclick="return confirm('Write changes to NetBox now? (changes that need approval are only listed)');">
+      <i class="mdi mdi-database-sync"></i> {% if source %}Sync this source{% else %}Run &amp; apply{% endif %}
+    </button>
+  {% else %}
+    <span class="d-inline-block" tabindex="0" title="Writing is disabled: enable it in Inventory settings after checking some dry-run reports">
+      <button type="button" class="btn btn-outline-purple" disabled><i class="mdi mdi-lock"></i> Apply (locked)</button>
+    </span>
+  {% endif %}
+</form>
+{% endif %}

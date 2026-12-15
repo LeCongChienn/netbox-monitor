@@ -1,0 +1,30 @@
+{% extends 'generic/object_list.html' %}
+{% load netbox_monitor_tags %}
+{# Danh sách problem: lọc nhanh + đếm theo mức độ (giống Zabbix "Problems by severity") #}
+
+{% block extra_controls %}
+  {% include 'netbox_monitor/inc/autorefresh.html' with seconds=60 %}
+{% endblock %}
+
+{% block content %}
+  <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+    <span class="text-secondary me-1">Quick filters:</span>
+    {% for q, label, icon in quick_filters %}
+      <a href="?{{ q }}" class="btn btn-sm {% if request.GET.urlencode == q %}btn-primary{% else %}btn-outline-secondary{% endif %}"><i class="mdi {{ icon }}"></i> {{ label }}</a>
+    {% endfor %}
+    {% if request.GET %}<a href="?" class="btn btn-sm btn-ghost-secondary"><i class="mdi mdi-close"></i> Clear</a>{% endif %}
+  </div>
+  <div class="row row-cards mb-3">
+    {% for value, label, color, count in severity_counts|by_severity_desc %}
+      <div class="col">
+        <a href="?status=active&severity={{ value }}" class="card card-link card-sm text-reset text-decoration-none{% if count %} border-{{ color }}{% endif %}">
+          <div class="card-body d-flex align-items-center py-2">
+            <span class="badge {% if count %}text-bg-{{ color }}{% else %}bg-secondary-lt{% endif %} me-2 fs-4 px-2">{{ count }}</span>
+            <span class="{% if not count %}text-secondary{% endif %}">{{ label }}</span>
+          </div>
+        </a>
+      </div>
+    {% endfor %}
+  </div>
+  {{ block.super }}
+{% endblock %}

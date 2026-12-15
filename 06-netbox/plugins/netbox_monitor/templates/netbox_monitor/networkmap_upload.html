@@ -1,0 +1,51 @@
+{% extends 'generic/_base.html' %}
+{% load i18n %}
+{# Tải file sơ đồ lên (nhập mới / cập nhật). Bố cục giống trang Add/Edit của NetBox. Chưa thay đổi gì cho tới khi xác nhận. #}
+
+{% block title %}{% if mode == 'update' %}Update {{ object }} from file{% else %}Import a network map{% endif %}{% endblock %}
+
+{% block tabs %}
+  <ul class="nav nav-tabs">
+    <li class="nav-item" role="presentation">
+      <button class="nav-link active" type="button" role="tab">{% if mode == 'update' %}Update{% else %}Import{% endif %}</button>
+    </li>
+  </ul>
+{% endblock tabs %}
+
+{% block content %}
+<div class="tab-pane show active" role="tabpanel">
+  <div class="row mt-5">
+    <div class="col col-md-8 offset-md-2">
+      {% if mode == 'import' and maps %}
+        <div class="alert alert-warning" role="alert">
+          <i class="mdi mdi-alert"></i>
+          NetBox already has {{ maps|length }} network map{{ maps|length|pluralize }}
+          ({% for m in maps %}<a href="{{ m.get_absolute_url }}">{{ m }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}).
+          A different diagram will be created as a <strong>new site</strong> and you will be asked to confirm twice.
+          To change an existing map, open it and use <strong>Update from file</strong>.
+        </div>
+      {% elif mode == 'update' %}
+        <div class="alert alert-info" role="alert">
+          <i class="mdi mdi-information-outline"></i>
+          The new file replaces the diagram of <a href="{{ object.get_absolute_url }}">{{ object }}</a> (site {{ object.site }}).
+          You will see the list of changes before anything is applied. Devices, interfaces and cables that existed before the map
+          was imported are never deleted. Every update is kept as a revision and can be rolled back.
+        </div>
+      {% endif %}
+    </div>
+  </div>
+
+  <form action="" method="post" enctype="multipart/form-data" class="object-edit object-edit--with-sticky-actions" data-disable-on-submit>
+    {% csrf_token %}
+    <div id="form_fields">
+      {% include 'htmx/form.html' %}
+    </div>
+    <div class="sticky-actions sticky-actions-footer d-print-none" data-sticky-position="full" data-sticky-when="always">
+      <div class="btn-list">
+        <a href="{{ return_url }}" class="btn btn-outline-secondary">{% trans "Cancel" %}</a>
+        <button type="submit" class="btn btn-primary"><i class="mdi mdi-eye-outline"></i> Upload &amp; preview</button>
+      </div>
+    </div>
+  </form>
+</div>
+{% endblock content %}

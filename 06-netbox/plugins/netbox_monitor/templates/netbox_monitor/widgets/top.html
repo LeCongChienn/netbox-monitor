@@ -1,0 +1,16 @@
+<table class="table table-sm mb-0">
+  <thead><tr><th>Host</th><th class="text-end">{{ label }}</th></tr></thead>
+  {% for host, it, value, pct in rows %}
+    <tr>
+      <td>{% if host %}<a href="{{ host.get_absolute_url }}">{{ host }}</a>{% endif %}{% if it.key|slice:":5" == "disk[" %} <code>{{ it.key|slice:"5:-1" }}</code>{% endif %}</td>
+      <td class="text-end" style="width:45%">
+        {% if pct is not None %}
+          <div class="progress progress-sm mt-1" title="{{ value }}"><div class="progress-bar {% if pct >= 90 %}bg-red{% elif pct >= 75 %}bg-yellow{% else %}bg-green{% endif %}" style="width: {{ pct|floatformat:0 }}%"></div></div>
+        {% endif %}
+        <a href="{% url 'plugins:netbox_monitor:item' pk=it.pk %}">{{ value }}</a>
+      </td>
+    </tr>
+  {% empty %}
+    <tr><td class="text-secondary">No data</td></tr>
+  {% endfor %}
+</table>

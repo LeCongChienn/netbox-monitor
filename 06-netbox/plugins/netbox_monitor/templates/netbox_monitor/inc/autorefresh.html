@@ -1,0 +1,44 @@
+{% comment %}
+  Nút tự tải lại trang: bật/tắt (nhớ trong localStorage), đếm ngược, tạm dừng khi đang chọn checkbox / gõ / mở menu / tab ẩn.
+  Dùng: include 'netbox_monitor/inc/autorefresh.html' with seconds=30
+{% endcomment %}
+<button type="button" class="btn btn-outline-secondary" id="nbm-autorefresh" data-seconds="{{ seconds|default:60 }}"
+        title="Auto-refresh this page (paused while you select rows or type)">
+  <i class="mdi mdi-autorenew"></i> <span class="nbm-ar-label">Auto-refresh</span>
+</button>
+<script>
+(function () {
+  var btn = document.getElementById('nbm-autorefresh');
+  if (!btn || btn.dataset.ready) return;
+  btn.dataset.ready = '1';
+  var total = parseInt(btn.dataset.seconds, 10) || 60, left = total;
+  var key = 'nbm-autorefresh:' + location.pathname;
+  var on = localStorage.getItem(key) !== 'off';
+  var label = btn.querySelector('.nbm-ar-label');
+  function busy() {
+    var a = document.activeElement;
+    return document.hidden ||
+      document.querySelector('input[name=pk]:checked, input[type=checkbox][name^=pk_]:checked') ||
+      (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'checkbox') ||
+      document.querySelector('.dropdown-menu.show, .modal.show, .ts-dropdown[style*="block"]');
+  }
+  function paint(paused) {
+    btn.classList.toggle('btn-outline-secondary', !on);
+    btn.classList.toggle('btn-outline-primary', on);
+    label.textContent = !on ? 'Auto-refresh off' : (paused ? 'Paused' : left + 's');
+  }
+  btn.addEventListener('click', function () {
+    on = !on; left = total;
+    localStorage.setItem(key, on ? 'on' : 'off');
+    paint(false);
+  });
+  setInterval(function () {
+    if (!on) return paint(false);
+    if (busy()) { left = Math.max(left, 5); return paint(true); }
+    left -= 1;
+    if (left <= 0) { location.reload(); return; }
+    paint(false);
+  }, 1000);
+  paint(false);
+})();
+</script>

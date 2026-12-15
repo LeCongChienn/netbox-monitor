@@ -1,0 +1,182 @@
+{% extends 'generic/_base.html' %}
+{% load helpers %}
+{# Inventory sync: trạng thái collector, nút chạy, nguồn, lần chạy gần đây, đối tượng do collector quản lý #}
+
+{% block title %}Inventory sync{% endblock %}
+
+{% block subtitle %}
+  <div class="text-secondary d-flex align-items-center gap-2 flex-wrap">
+    {% if settings.collector_online %}
+      <span class="badge bg-green-lt"><span class="status-dot status-green me-1"></span>Collector online · {{ heartbeat_age|floatformat:0 }}s ago</span>
+    {% elif heartbeat_age is None %}
+      <span class="badge bg-red-lt"><span class="status-dot status-dot-animated status-red me-1"></span>Collector never connected</span>
+    {% else %}
+      <span class="badge bg-red-lt"><span class="status-dot status-dot-animated status-red me-1"></span>Collector offline · last seen {{ settings.heartbeat|timesince }} ago</span>
+    {% endif %}
+    {% if settings.allow_apply %}
+      <span class="badge bg-purple-lt"><i class="mdi mdi-database-sync me-1"></i>Writing to NetBox allowed</span>
+    {% else %}
+      <span class="badge bg-cyan-lt"><i class="mdi mdi-lock me-1"></i>Dry-run only</span>
+    {% endif %}
+    <span>Schedule: {% if settings.schedule == 'off' %}manual only{% else %}{{ settings.get_schedule_display }} · {{ settings.get_schedule_interval_display|lower }}{% if settings.schedule_interval == 24 %} at {{ settings.schedule_hour }}:00{% endif %}{% endif %}</span>
+  </div>
+{% endblock %}
+
+{% block control-buttons %}
+  {% if active %}{% include 'netbox_monitor/inc/autorefresh.html' with seconds=10 %}{% endif %}
+  {% include 'netbox_monitor/inc/inventory_run_buttons.html' with settings=settings %}
+  {% if perms.netbox_monitor.change_inventorysettings %}
+    <a href="{% url 'plugins:netbox_monitor:inventory_settings' %}" class="btn btn-outline-secondary"><i class="mdi mdi-cog"></i> Settings</a>
+  {% endif %}
+{% endblock %}
+
+{% block content %}
+{% if not settings.collector_online %}
+  <div class="alert alert-warning">
+    <div class="d-flex">
+      <i class="mdi mdi-alert fs-2 me-2"></i>
+      <div>
+        <strong>The collector is not connected.</strong> Runs you request stay <em>Queued</em> until it is.
+        Start it on the collector host: <code>cd 10-collector &amp;&amp; docker compose up -d</code>
+        <div class="text-secondary small">NetBox never connects to vCenter / Proxmox / BMCs itself: the collector container asks NetBox for work every ~30 s.</div>
+      </div>
+    </div>
+  </div>
+{% endif %}
+
+{# ---------- KPI ---------- #}
+<div class="row row-cards mb-3">
+  <div class="col-sm-6 col-lg-3">
+    <a href="{% url 'plugins:netbox_monitor:inventorysource_list' %}" class="card card-sm card-link text-reset text-decoration-none h-100">
+      <div class="card-body d-flex align-items-center">
+        <span class="avatar bg-blue-lt me-3"><i class="mdi mdi-server-network fs-2"></i></span>
+        <div>
+          <div class="h2 mb-0">{{ sources|length }}</div>
+          <div class="text-secondary">Sources · {{ enabled_count }} enabled</div>
+        </div>
+      </div>
+    </a>
+  </div>
+  <div class="col-sm-6 col-lg-3">
+    <a href="{% url 'plugins:netbox_monitor:inventory_pending' %}" class="card card-sm card-link text-reset text-decoration-none h-100">
+      <div class="card-body d-flex align-items-center">
+        <span class="avatar {% if pending %}bg-yellow-lt{% else %}bg-green-lt{% endif %} me-3"><i class="mdi mdi-clipboard-check-outline fs-2"></i></span>
+        <div>
+          <div class="h2 mb-0">{{ pending }}</div>
+          <div class="text-secondary">Waiting for approval</div>
+        </div>
+      </div>
+    </a>
+  </div>
+  <div class="col-sm-6 col-lg-3">
+    <div class="card card-sm h-100">
+      <div class="card-body">
+        <div class="text-secondary mb-1">Synced objects</div>
+        <div class="d-flex gap-3">
+          <a href="{{ objects.device.url }}?tag=auto-sync" class="text-reset"><span class="h3">{{ objects.device.synced }}</span> devices</a>
+          <a href="{{ objects.vm.url }}?tag=auto-sync" class="text-reset"><span class="h3">{{ objects.vm.synced }}</span> VMs</a>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-sm-6 col-lg-3">
+    <div class="card card-sm h-100">
+      <div class="card-body">
+        <div class="text-secondary mb-1">Needs a human</div>
+        <div class="d-flex flex-wrap gap-1">
+          <a href="{{ objects.device.url }}?tag=needs-review" class="badge bg-orange-lt" title="Created by the collector: check site / rack / role / tenant, then remove the tag">{{ objects.device.review }} devices to review</a>
+          <a href="{{ objects.vm.url }}?tag=needs-review" class="badge bg-orange-lt">{{ objects.vm.review }} VMs to review</a>
+          <a href="{{ objects.device.url }}?tag=stale" class="badge bg-secondary-lt" title="Not seen at the source for several runs (never deleted)">{{ objects.device.stale }} stale devices</a>
+          <a href="{{ objects.vm.url }}?tag=stale" class="badge bg-secondary-lt">{{ objects.vm.stale }} stale VMs</a>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+{% if not sources %}
+  {# ---------- Chưa có nguồn: hướng dẫn 4 bước ---------- #}
+  <div class="card mb-3">
+    <div class="card-body">
+      <h3 class="card-title"><i class="mdi mdi-rocket-launch-outline"></i> Get started</h3>
+      <ol class="mb-3">
+        <li>Create a <strong>read-only</strong> account on each system (vCenter <em>Read-only</em> role, Proxmox token with <em>PVEAuditor</em>, iDRAC / iLO / XCC <em>ReadOnly</em> user).</li>
+        <li>Put its password in a file on the collector host: <code>10-collector/secrets/&lt;secret name&gt;</code> (mode 600). NetBox only stores the <em>name</em> of the secret.</li>
+        <li><strong>Add a source</strong> below, then click <strong>Test connection</strong>.</li>
+        <li>Click <strong>Run dry-run</strong>, read the report, approve new devices in <strong>Pending approvals</strong>. Enable writing in <strong>Settings</strong> when you trust the result.</li>
+      </ol>
+      {% if perms.netbox_monitor.add_inventorysource %}
+        <a href="{% url 'plugins:netbox_monitor:inventorysource_add' %}" class="btn btn-primary"><i class="mdi mdi-plus-thick"></i> Add source</a>
+      {% endif %}
+    </div>
+  </div>
+{% else %}
+  {# ---------- Nguồn ---------- #}
+  <div class="card mb-3">
+    <div class="card-header d-flex align-items-center">
+      <h2 class="card-title mb-0">Sources</h2>
+      <div class="ms-auto">
+        {% if perms.netbox_monitor.add_inventorysource %}
+          <a href="{% url 'plugins:netbox_monitor:inventorysource_add' %}" class="btn btn-sm btn-primary"><i class="mdi mdi-plus-thick"></i> Add source</a>
+        {% endif %}
+      </div>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-hover card-table">
+        <thead><tr><th>Name</th><th>Type</th><th>Address</th><th>Status</th><th>Last collected</th><th>Found</th><th></th></tr></thead>
+        <tbody>
+        {% for s in sources %}
+          <tr{% if not s.enabled %} class="text-secondary"{% endif %}>
+            <td><a href="{{ s.get_absolute_url }}">{{ s.name }}</a>{% if not s.enabled %} <span class="badge bg-secondary-lt">disabled</span>{% endif %}</td>
+            <td><i class="mdi {{ s.icon }} text-secondary"></i> {{ s.get_kind_display }}</td>
+            <td class="font-monospace small">{{ s.address }}{% if s.port %}:{{ s.port }}{% endif %}</td>
+            <td><span class="badge bg-{{ s.get_last_status_color }}-lt" title="{{ s.last_message }}"><span class="status-dot status-{{ s.get_last_status_color }} me-1"></span>{{ s.last_status_label }}</span></td>
+            <td>{% if s.last_run_at %}{{ s.last_run_at|timesince }} ago{% else %}—{% endif %}</td>
+            <td>{{ s.counts_summary }}</td>
+            <td class="text-end">
+              {% if perms.netbox_monitor.add_inventoryrun and s.enabled %}
+                <form method="post" action="{% url 'plugins:netbox_monitor:inventory_run' %}" class="d-inline">
+                  {% csrf_token %}<input type="hidden" name="source" value="{{ s.pk }}"><input type="hidden" name="return_url" value="{{ request.path }}">
+                  <button type="submit" name="mode" value="test" class="btn btn-sm btn-outline-secondary" title="Test connection"><i class="mdi mdi-lan-connect"></i></button>
+                  <button type="submit" name="mode" value="dry_run" class="btn btn-sm btn-outline-cyan" title="Dry-run this source"><i class="mdi mdi-magnify-scan"></i></button>
+                </form>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+{% endif %}
+
+{# ---------- Lần chạy gần đây ---------- #}
+<div class="card">
+  <div class="card-header d-flex align-items-center">
+    <h2 class="card-title mb-0">Recent runs</h2>
+    <a href="{% url 'plugins:netbox_monitor:inventoryrun_list' %}" class="ms-auto btn btn-sm btn-outline-secondary">All runs <i class="mdi mdi-arrow-right"></i></a>
+  </div>
+  {% if runs %}
+  <div class="table-responsive">
+    <table class="table table-hover card-table">
+      <thead><tr><th>Run</th><th>Status</th><th>Mode</th><th>Sources</th><th>Requested</th><th>Duration</th><th>Result</th></tr></thead>
+      <tbody>
+      {% for r in runs %}
+        <tr>
+          <td><a href="{{ r.get_absolute_url }}">#{{ r.pk }}</a></td>
+          <td>{% include 'netbox_monitor/attrs/inventory_run_status.html' with object=r %}</td>
+          <td><span class="badge bg-{{ r.get_mode_color }}-lt">{{ r.get_mode_display }}</span>{% if r.trigger == 'schedule' %} <i class="mdi mdi-clock-outline text-secondary" title="Scheduled"></i>{% endif %}</td>
+          <td class="small">{{ r.sources_label }}</td>
+          <td>{{ r.created|timesince }} ago{% if r.requested_by %} · {{ r.requested_by }}{% endif %}</td>
+          <td>{{ r.duration|default:"—" }}</td>
+          <td class="small">{% if r.message %}<span class="text-danger">{{ r.message|truncatechars:80 }}</span>{% else %}{{ r.counts_summary }}{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+    <div class="card-body text-secondary">No runs yet.</div>
+  {% endif %}
+</div>
+{% endblock %}

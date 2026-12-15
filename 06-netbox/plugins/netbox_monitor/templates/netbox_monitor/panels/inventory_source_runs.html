@@ -1,0 +1,23 @@
+<div class="card">
+  <h2 class="card-header">Runs of this source</h2>
+  {% if runs %}
+  <div class="table-responsive">
+    <table class="table table-hover card-table">
+      <thead><tr><th>Run</th><th>Status</th><th>Mode</th><th>Requested</th><th>Result for this source</th></tr></thead>
+      <tbody>
+      {% for r in runs %}
+        <tr>
+          <td><a href="{{ r.get_absolute_url }}">#{{ r.pk }}</a></td>
+          <td>{% include 'netbox_monitor/attrs/inventory_run_status.html' with object=r %}</td>
+          <td><span class="badge bg-{{ r.get_mode_color }}-lt">{{ r.get_mode_display }}</span></td>
+          <td>{{ r.created|timesince }} ago{% if r.requested_by %} · {{ r.requested_by }}{% endif %}</td>
+          <td class="small">{{ r.counts_summary }}{% if r.message %} · <span class="text-danger">{{ r.message|truncatechars:80 }}</span>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+    <div class="card-body text-secondary">This source has not been run on its own yet. Runs over all sources are listed in <a href="{% url 'plugins:netbox_monitor:inventoryrun_list' %}">Runs</a>.</div>
+  {% endif %}
+</div>

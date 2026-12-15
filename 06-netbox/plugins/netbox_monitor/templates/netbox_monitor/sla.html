@@ -1,0 +1,80 @@
+{% extends 'generic/_base.html' %}
+{# Báo cáo SLA: tỉ lệ khả dụng theo host / site, tính từ item available (host) và web.up (web check) #}
+
+{% block title %}SLA report{% endblock %}
+
+{% block subtitle %}
+  <div class="text-secondary">Last {{ rep.days }} days (since {{ rep.since|date:"Y-m-d H:i" }}) · based on hourly trends · target {{ rep.target }}%</div>
+{% endblock %}
+
+{% block control-buttons %}
+  <a href="?{{ request.GET.urlencode }}&export=csv" class="btn btn-outline-secondary"><i class="mdi mdi-download"></i> CSV</a>
+{% endblock %}
+
+{% block content %}
+<form method="get" class="row g-2 mb-3">
+  <div class="col-auto">
+    <div class="btn-group">
+      {% for d in day_choices %}
+        <a href="?days={{ d }}&site={{ site_id|default_if_none:'' }}&target={{ rep.target|stringformat:'s' }}" class="btn {% if d == rep.days %}btn-primary{% else %}btn-outline-secondary{% endif %}">{{ d }}d</a>
+      {% endfor %}
+    </div>
+  </div>
+  <div class="col-auto">
+    <select name="site" class="form-select" onchange="this.form.submit()">
+      <option value="">All sites</option>
+      {% for s in sites %}<option value="{{ s.pk }}" {% if s.pk == site_id %}selected{% endif %}>{{ s }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="col-auto input-group" style="width: 220px">
+    <span class="input-group-text">Target</span>
+    <input type="number" step="0.01" min="0" max="100" name="target" value="{{ rep.target|stringformat:'s' }}" class="form-control" onchange="this.form.submit()">
+    <span class="input-group-text">%</span>
+  </div>
+  <input type="hidden" name="days" value="{{ rep.days }}">
+</form>
+
+<div class="row row-cards mb-3">
+  <div class="col-md-4"><div class="card card-sm"><div class="card-body">
+    <div class="text-secondary">Overall availability</div>
+    <div class="mb-0 {% if rep.overall is not None and rep.overall < rep.target %}text-danger{% else %}text-success{% endif %}">{% if rep.overall is not None %}{{ rep.overall|floatformat:3 }}%{% else %}—{% endif %}</div>
+  </div></div></div>
+  <div class="col-md-4"><div class="card card-sm"><div class="card-body">
+    <div class="text-secondary">Below target</div>
+    <div class="mb-0 {% if rep.breaches %}text-danger{% else %}text-success{% endif %}">{{ rep.breaches }} / {{ rep.rows|length }}</div>
+  </div></div></div>
+  <div class="col-md-4"><div class="card card-sm"><div class="card-body">
+    <div class="text-secondary">Theo site</div>
+    {% for s in rep.sites %}
+      <div class="d-flex justify-content-between"><span>{{ s.name }} <span class="text-secondary">({{ s.hosts }})</span></span>{% if s.availability is not None %}{{ s.availability|floatformat:3 }}%{% endif %}</div>
+    {% empty %}<span class="text-secondary">—</span>{% endfor %}
+  </div></div></div>
+</div>
+
+<div class="card">
+  <div class="table-responsive">
+    <table class="table table-hover card-table">
+      <thead><tr><th>Object</th><th>Type</th><th>Site</th><th class="text-end">Availability</th><th style="width:18%"></th><th class="text-end">Downtime</th><th class="text-end">Problems</th><th class="text-end">Problem hours</th><th class="text-end">MTTR</th><th class="text-end">Data coverage</th></tr></thead>
+      <tbody>
+        {% for r in rep.rows %}
+          <tr>
+            <td><a href="{{ r.host.get_absolute_url }}">{{ r.host }}</a></td>
+            <td class="text-secondary">{{ r.kind }}</td>
+            <td>{{ r.site|default:"" }}</td>
+            <td class="text-end {% if r.ok %}text-success{% else %}text-danger{% endif %}">{{ r.availability|floatformat:3 }}%</td>
+            <td><div class="progress progress-sm mt-2"><div class="progress-bar {% if r.ok %}bg-green{% else %}bg-red{% endif %}" style="width: {{ r.availability|floatformat:0 }}%"></div></div></td>
+            <td class="text-end">{{ r.down_minutes }} min</td>
+            <td class="text-end">{{ r.problems }}</td>
+            <td class="text-end">{{ r.problem_hours|floatformat:1 }}</td>
+            <td class="text-end">{% if r.mttr_minutes is not None %}{{ r.mttr_minutes|floatformat:0 }} min{% else %}—{% endif %}</td>
+            <td class="text-end text-secondary">{{ r.coverage|floatformat:0 }}%</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="10" class="text-secondary">No data in this period.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+<div class="text-secondary mt-2">Availability = tỉ lệ các lần kiểm tra (mỗi phút) host trả lời. "Data coverage" thấp nghĩa là giám sát mới bật hoặc HealthCheck từng ngừng chạy, nên con số chưa đại diện cho cả khoảng. Problem tính các mức từ Warning trở lên.</div>
+{% endblock %}

@@ -1,0 +1,15 @@
+{# Trang Network map: số đối tượng trong site và số đối tượng do map tạo (bị xoá nếu bỏ khỏi sơ đồ) #}
+<div class="card">
+  <h2 class="card-header">Objects in site</h2>
+  <table class="table table-hover attr-table">
+    <tr><th scope="row">Devices</th><td><a href="/dcim/devices/?site_id={{ object.site_id }}">{{ map_devices }}</a>{% if map_owned.device %} <span class="text-secondary">· {{ map_owned.device }} created by this map</span>{% endif %}</td></tr>
+    <tr><th scope="row">Interfaces</th><td><a href="/dcim/interfaces/?site_id={{ object.site_id }}">{{ map_interfaces }}</a>{% if map_owned.interface %} <span class="text-secondary">· {{ map_owned.interface }} created by this map</span>{% endif %}</td></tr>
+    <tr><th scope="row">Cables</th><td><a href="/dcim/cables/?site_id={{ object.site_id }}">{{ map_cables }}</a>{% if map_owned.cable %} <span class="text-secondary">· {{ map_owned.cable }} created by this map</span>{% endif %}</td></tr>
+  </table>
+  {% if map_pending %}
+    <div class="card-footer">
+      <i class="mdi mdi-clock-outline text-warning"></i> You have an upload waiting for confirmation:
+      <a href="{{ map_pending.get_absolute_url }}">{{ map_pending.file_name }}</a>
+    </div>
+  {% endif %}
+</div>

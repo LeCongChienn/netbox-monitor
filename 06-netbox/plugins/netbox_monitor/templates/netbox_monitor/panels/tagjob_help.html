@@ -1,0 +1,30 @@
+{% load helpers %}
+{# Trang chi tiết Tag job: job này làm gì + cách dùng. Viền trái theo màu loại job. #}
+<div class="card border-start border-3 border-{{ object.get_job_type_color }}">
+  <h2 class="card-header"><i class="mdi {{ object.job_info.icon }} text-{{ object.get_job_type_color }}"></i> What this job does</h2>
+  <div class="card-body">
+    <p>{{ object.job_info.summary }}</p>
+    <ul class="mb-3 ps-3 text-secondary">
+      {% for line in object.job_info.details %}<li>{{ line }}</li>{% endfor %}
+    </ul>
+    <h3 class="h5">How to use</h3>
+    <ol class="mb-0 ps-3">
+      <li>Gắn tag <span class="badge" style="color: {{ object.tag.color|fgcolor }}; background-color: #{{ object.tag.color }}">{{ object.tag }}</span>
+        vào {% if object.object_kind == 'device' %}Device{% elif object.object_kind == 'vm' %}Virtual machine{% else %}Device / Virtual machine{% endif %}
+        (trang Edit, Bulk edit, hoặc <a href="{% url 'plugins:netbox_monitor:coverage' %}">Coverage</a>).</li>
+      <li>
+        {% if object.job_type == 'monitor' %}Máy xuất hiện trên bảng Monitor ở lượt HealthCheck kế tiếp (≤ 1 phút). Custom field <code>mon_*</code> trên từng máy vẫn ghi đè cấu hình của job.
+        {% elif object.job_type == 'inventory' %}Mỗi máy được thu thập lại sau {{ object.interval }} phút; thay đổi xem ở changelog của từng đối tượng (user <code>healthcheck</code>).
+        {% else %}Trong lúc có tag, problem {% if object.maintenance_mode == 'silent' %}không được tạo{% else %}vẫn được tạo nhưng không gửi thông báo{% endif %}.{% endif %}
+      </li>
+      <li>Gỡ tag để dừng job trên máy đó{% if not object.enabled %} — <span class="text-warning">job đang tắt, gắn tag chưa có tác dụng</span>{% endif %}.</li>
+    </ol>
+    {% if object.job_type != 'maintenance' and object.ssh_credential %}
+      <div class="alert alert-info mt-3 mb-0 py-2">
+        <i class="mdi mdi-key-variant"></i> Máy đích cần public key của credential
+        <a href="{{ object.ssh_credential.get_absolute_url }}">{{ object.ssh_credential }}</a> trong
+        <code>~{{ object.ssh_credential.username }}/.ssh/authorized_keys</code>.
+      </div>
+    {% endif %}
+  </div>
+</div>

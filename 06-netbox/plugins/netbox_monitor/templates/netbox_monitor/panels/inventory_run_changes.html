@@ -1,0 +1,24 @@
+{% load render_table from django_tables2 %}
+{# Thay đổi của lần chạy, nhóm theo trạng thái; nhóm "Needs approval" có nút duyệt ngay tại đây #}
+{% for g in groups %}
+  <div class="card" id="changes-{{ g.status }}">
+    {% if g.status == 'pending' and perms.netbox_monitor.add_inventorydecision %}
+      <form method="post" action="{% url 'plugins:netbox_monitor:inventory_decide' %}">
+        {% csrf_token %}
+        <div class="card-header d-flex align-items-center flex-wrap gap-2">
+          <h2 class="card-title mb-0"><span class="badge bg-{{ g.color }}-lt me-1">{{ g.count }}</span> {{ g.label }}</h2>
+          <div class="ms-auto d-flex align-items-center gap-2">
+            {% if settings.allow_apply %}<label class="form-check mb-0"><input class="form-check-input" type="checkbox" name="apply_now" value="1" checked><span class="form-check-label">Apply right away</span></label>{% endif %}
+            <button type="submit" name="decision" value="approved" class="btn btn-sm btn-green"><i class="mdi mdi-check-bold"></i> Approve selected</button>
+            <button type="submit" name="decision" value="rejected" class="btn btn-sm btn-outline-secondary"><i class="mdi mdi-close"></i> Reject selected</button>
+          </div>
+        </div>
+        <div class="table-responsive">{% render_table g.table 'inc/table.html' %}</div>
+      </form>
+    {% else %}
+      <h2 class="card-header"><span class="badge bg-{{ g.color }}-lt me-1">{{ g.count }}</span> {{ g.label }}</h2>
+      <div class="table-responsive">{% render_table g.table 'inc/table.html' %}</div>
+    {% endif %}
+    {% if g.count > 500 %}<div class="card-footer text-secondary small">Showing the first 500 — see the full report below.</div>{% endif %}
+  </div>
+{% endfor %}

@@ -1,0 +1,23 @@
+{% extends 'generic/object_list.html' %}
+{# Danh sách Tag job + 3 thẻ mô tả chức năng từng loại job (bấm để lọc) #}
+{% block content %}
+<div class="row row-cards mb-3">
+  {% for jt in job_types %}
+    <div class="col-md-4">
+      <div class="card card-sm h-100 border-start border-3 border-{{ jt.color }}">
+        <div class="card-body">
+          <div class="d-flex align-items-center mb-2">
+            <span class="avatar bg-{{ jt.color }}-lt me-2"><i class="mdi {{ jt.icon }} fs-2"></i></span>
+            <div class="flex-fill">
+              <a href="?job_type={{ jt.value }}" class="fw-bold text-reset">{{ jt.label }}</a>
+              <div class="text-secondary small">{{ jt.count }} job{{ jt.count|pluralize }} · {{ jt.enabled }} enabled</div>
+            </div>
+          </div>
+          <div class="text-secondary small">{{ jt.summary }}</div>
+        </div>
+      </div>
+    </div>
+  {% endfor %}
+</div>
+{{ block.super }}
+{% endblock content %}

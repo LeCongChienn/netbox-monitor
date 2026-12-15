@@ -1,0 +1,71 @@
+{% extends 'generic/_base.html' %}
+{# Latest data: giá trị mới nhất của mọi item, nhóm theo host #}
+
+{% block title %}Latest data{% endblock %}
+
+{% block subtitle %}
+  <div class="text-secondary">{{ total }} items{% if total > limit %} · showing first {{ limit }}, refine the filter{% endif %} · grey = not updated for over 5 min</div>
+{% endblock %}
+
+{% block content %}
+<div class="card mb-3">
+  <div class="card-body py-2">
+    <form method="get" class="row g-2 align-items-center">
+      <div class="col-md-4">
+        <div class="input-icon"><span class="input-icon-addon"><i class="mdi mdi-server"></i></span>
+          <input type="text" name="host" value="{{ host_q }}" class="form-control" placeholder="Host name"></div>
+      </div>
+      <div class="col-md-4">
+        <div class="input-icon"><span class="input-icon-addon"><i class="mdi mdi-magnify"></i></span>
+          <input type="text" name="q" value="{{ q }}" class="form-control" placeholder="Item key / name (e.g. cpu, disk, if.in)"></div>
+      </div>
+      <div class="col-auto"><button class="btn btn-primary"><i class="mdi mdi-filter"></i> Filter</button></div>
+      {% if host_q or q %}<div class="col-auto"><a href="?" class="btn btn-ghost-secondary"><i class="mdi mdi-close"></i> Clear</a></div>{% endif %}
+      <div class="col-auto ms-auto d-flex gap-1 flex-wrap">
+        {% for k in quick_keys %}
+          <a href="?host={{ host_q|urlencode }}&q={{ k }}" class="badge {% if q == k %}bg-primary text-white{% else %}bg-secondary-lt{% endif %} text-decoration-none">{{ k }}</a>
+        {% endfor %}
+      </div>
+    </form>
+  </div>
+</div>
+
+{% for g in groups %}
+  <div class="card mb-3">
+    <h2 class="card-header">
+      {% if g.host %}<a href="{{ g.host.get_absolute_url }}monitoring/">{{ g.host }}</a>{% else %}(host deleted){% endif %}
+      <span class="badge bg-blue-lt ms-2">{{ g.items|length }}</span>
+    </h2>
+    <div class="table-responsive">
+      <table class="table table-sm table-hover card-table">
+        <thead><tr><th>Item</th><th>Key</th><th class="text-end">Last value</th><th class="text-end">Change</th><th>Last check</th><th></th></tr></thead>
+        <tbody>
+          {% for r in g.items %}
+            <tr class="{% if r.stale %}text-secondary{% endif %}">
+              <td>{{ r.item.name }}</td>
+              <td><code>{{ r.item.key }}</code></td>
+              <td class="text-end">{{ r.value }}</td>
+              <td class="text-end">{{ r.change }}</td>
+              <td class="text-nowrap">{{ r.item.last_clock|date:"m-d H:i:s" }}</td>
+              <td><a href="{% url 'plugins:netbox_monitor:item' pk=r.item.pk %}" title="Graph"><i class="mdi mdi-chart-line"></i></a></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+{% empty %}
+  <div class="card"><div class="card-body text-center py-5">
+    <i class="mdi mdi-database-search-outline fs-1 text-secondary"></i>
+    {% if host_q or q %}
+      <h3 class="mt-2">No items match this filter</h3>
+      <a href="?" class="btn btn-outline-secondary mt-2">Clear filter</a>
+    {% else %}
+      <h3 class="mt-2">No monitoring data yet</h3>
+      <p class="text-secondary">Add hosts to monitoring; HealthCheck creates items on its next run (every minute).</p>
+      <a href="{% url 'plugins:netbox_monitor:coverage' %}" class="btn btn-primary"><i class="mdi mdi-radar"></i> Open Coverage</a>
+      <a href="{% url 'plugins:netbox_monitor:tagjob_list' %}" class="btn btn-outline-secondary"><i class="mdi mdi-tag-multiple"></i> Tag jobs</a>
+    {% endif %}
+  </div></div>
+{% endfor %}
+{% endblock %}

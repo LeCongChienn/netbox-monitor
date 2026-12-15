@@ -1,0 +1,22 @@
+{% extends 'generic/_base.html' %}
+{% load render_table from django_tables2 %}
+{% block title %}Inventory decisions{% endblock %}
+{% block subtitle %}<div class="text-secondary">Approved changes are applied by the next apply run; rejected ones are skipped. Remove a decision to see the change in Pending approvals again.</div>{% endblock %}
+{% block control-buttons %}
+  <a href="{% url 'plugins:netbox_monitor:inventory_pending' %}" class="btn btn-outline-secondary"><i class="mdi mdi-clipboard-check-outline"></i> Pending approvals</a>
+{% endblock %}
+{% block content %}
+<form method="post">
+  {% csrf_token %}
+  <div class="card">
+    <div class="card-header d-flex align-items-center">
+      <h2 class="card-title mb-0">Decisions</h2>
+      {% if perms.netbox_monitor.delete_inventorydecision and table.rows|length %}
+        <button type="submit" class="btn btn-outline-danger ms-auto"><i class="mdi mdi-undo"></i> Remove selected</button>
+      {% endif %}
+    </div>
+    <div class="table-responsive">{% render_table table 'inc/table.html' %}</div>
+    {% include 'inc/paginator.html' with paginator=table.paginator page=table.page %}
+  </div>
+</form>
+{% endblock %}

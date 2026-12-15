@@ -1,0 +1,82 @@
+{% extends 'generic/_base.html' %}
+{# Trạng thái của chính hệ thống giám sát: lần chạy gần nhất, worker, dung lượng dữ liệu, tích hợp #}
+{% load helpers %}
+
+{% block title %}Monitoring system status{% endblock %}
+
+{% block content %}
+<div class="row row-cards mb-3">
+  <div class="col-md-3"><div class="card card-sm"><div class="card-body">
+    <div class="text-secondary">Last HealthCheck run</div>
+    {% if age is None %}<div class="mb-0 text-danger">Never</div><div>No run recorded since the plugin was updated</div>
+    {% else %}<div class="mb-0 {% if age > 180 %}text-danger{% elif age > 90 %}text-warning{% else %}text-success{% endif %}">{{ age|floatformat:0 }}s ago</div>
+    <div class="text-secondary">duration {{ last.duration }}s{% if age > 180 %} · <strong class="text-danger">overdue, check netbox-worker</strong>{% endif %}</div>{% endif %}
+  </div></div></div>
+  <div class="col-md-3"><div class="card card-sm"><div class="card-body">
+    <div class="text-secondary">Monitored hosts</div>
+    <div class="mb-0">{{ last.hosts|default:"—" }}</div>
+    <div class="text-secondary">{% for m, n in last.by_method.items %}{{ m }} {{ n }}{% if not forloop.last %} · {% endif %}{% endfor %}{% if last.unmonitored %} · {{ last.unmonitored }} not monitored{% endif %}</div>
+  </div></div></div>
+  <div class="col-md-3"><div class="card card-sm"><div class="card-body">
+    <div class="text-secondary">Stale hosts (no data &gt; 5 min)</div>
+    <div class="mb-0 {% if stale %}text-warning{% else %}text-success{% endif %}">{{ stale }}</div>
+    <div class="text-secondary">SNMP failures last run: {{ last.snmp_fail|default:0 }} (incl. <em>auto</em> fallback to TCP)</div>
+  </div></div></div>
+  <div class="col-md-3"><div class="card card-sm"><div class="card-body">
+    <div class="text-secondary">Active problems</div>
+    <div class="mb-0">{{ open_problems }}</div>
+    <div class="text-secondary">{{ profiles }} active profiles · {{ credentials }} SNMP credentials · {{ last.web_checks|default:0 }} web checks</div>
+  </div></div></div>
+</div>
+
+<div class="row">
+  <div class="col-lg-7">
+    <div class="card mb-3">
+      <h2 class="card-header">Scripts &amp; schedules</h2>
+      <table class="table table-sm card-table">
+        <thead><tr><th>Script</th><th>Interval</th><th>Next run</th><th>Last result</th></tr></thead>
+        {% for s in scripts %}
+          <tr>
+            {# không link tới trang Script (có tab Source hiện mã nguồn) - chỉ link kết quả job #}
+            <td>{{ s.script.python_class.Meta.name|default:s.script.name }}</td>
+            <td>{% if s.interval %}every {{ s.interval }} min{% else %}<span class="text-secondary">manual</span>{% endif %}</td>
+            <td>{{ s.scheduled.scheduled|date:"H:i:s"|default:"—" }}</td>
+            <td>{% if s.last %}<a href="{{ s.last.get_absolute_url }}">{{ s.last.created|date:"Y-m-d H:i" }}</a> · {{ s.last.get_status_display }}{% else %}—{% endif %}</td>
+          </tr>
+        {% endfor %}
+      </table>
+      <div class="card-footer text-secondary">Mỗi lần HealthCheck chạy đều có báo cáo đầy đủ trong Jobs (giữ theo JOB_RETENTION). Số liệu ở trên lấy từ cache của lần chạy gần nhất.</div>
+    </div>
+    <div class="card mb-3">
+      <h2 class="card-header">Notification channels &amp; integrations</h2>
+      <table class="table table-sm card-table">
+        {% for name, ok, detail in integrations %}
+          <tr><td style="width:30px">{% if ok %}<i class="mdi mdi-check-circle text-success"></i>{% else %}<i class="mdi mdi-minus-circle text-secondary"></i>{% endif %}</td>
+              <td>{{ name }}</td><td>{{ detail }}</td></tr>
+        {% endfor %}
+      </table>
+    </div>
+  </div>
+  <div class="col-lg-5">
+    <div class="card mb-3">
+      <h2 class="card-header">Worker (RQ)</h2>
+      <table class="table table-sm card-table">
+        {% for name, state, beat in workers %}<tr><td>{{ name }}</td><td>{{ state }}</td><td>{{ beat|date:"H:i:s" }}</td></tr>
+        {% empty %}<tr><td class="text-danger">No RQ worker running: HealthCheck will not run. Check the netbox-worker container.</td></tr>{% endfor %}
+        <tr><td class="text-secondary">Queues</td><td colspan="2">{% for q, n in queued.items %}{{ q }}: {{ n }}{% if not forloop.last %} · {% endif %}{% endfor %}</td></tr>
+      </table>
+    </div>
+    <div class="card mb-3">
+      <h2 class="card-header">Monitoring data</h2>
+      <table class="table table-sm card-table">
+        <thead><tr><th>Table</th><th class="text-end">Rows (est.)</th><th class="text-end">Size</th></tr></thead>
+        {% for name, v in sizes.items %}<tr><td>{{ name }}</td><td class="text-end">{{ v.0 }}</td><td class="text-end">{{ v.1|filesizeformat }}</td></tr>{% endfor %}
+      </table>
+      <table class="table table-sm card-table border-top">
+        {% for name, n, unit in retention %}<tr><td>Retention · {{ name }}</td><td class="text-end">{{ n }} {{ unit }}</td></tr>{% endfor %}
+      </table>
+      <div class="card-footer text-secondary">Đổi thời gian lưu bằng <code>PLUGINS_CONFIG["netbox_monitor"]</code> trong configuration.py.</div>
+    </div>
+  </div>
+</div>
+{% endblock %}

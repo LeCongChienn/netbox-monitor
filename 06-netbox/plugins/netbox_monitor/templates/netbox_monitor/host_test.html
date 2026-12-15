@@ -1,0 +1,68 @@
+{% extends 'generic/_base.html' %}
+{% load helpers %}
+{# Thử kết nối: phân giải cấu hình giám sát của một host và chạy thử đúng cách HealthCheck sẽ chạy #}
+
+{% block title %}{{ object }} · Connectivity test{% endblock %}
+
+{% block subtitle %}
+  <div class="text-secondary">{{ cfg.kind|upper }} · {{ object.get_status_display }} · tests run from the NetBox container, exactly like HealthCheck</div>
+{% endblock %}
+
+{% block controls %}
+  <div class="btn-list">
+    <a href="{{ return_url }}" class="btn btn-outline-secondary"><i class="mdi mdi-arrow-left"></i> Back</a>
+    <a href="?run=1&return_url={{ return_url|urlencode }}" class="btn btn-primary"><i class="mdi mdi-refresh"></i> Run again</a>
+  </div>
+{% endblock %}
+
+{% block content %}
+<div class="row">
+  <div class="col col-12 col-xl-5">
+    <div class="card">
+      <h2 class="card-header">Resolved configuration</h2>
+      <table class="table table-hover attr-table">
+        <tr><th scope="row">Object</th><td>{{ object|linkify }}</td></tr>
+        <tr><th scope="row">Monitored</th><td>{% if cfg.monitored %}{% checkmark True %} via {% if cfg.tag_job %}tag job {{ cfg.tag_job|linkify }}{% elif cfg.source == 'tag' %}tag <code>monitor</code>{% else %}auto-enroll profile{% endif %}{% else %}{% checkmark False %} {{ cfg.reason }}{% endif %}</td></tr>
+        <tr><th scope="row">Profile</th><td>{{ cfg.profile|linkify|placeholder }}</td></tr>
+        <tr><th scope="row">Method</th><td>{{ cfg.method_label }} <span class="text-secondary">· from {{ cfg.origin.method }}</span></td></tr>
+        <tr><th scope="row">Address</th><td>{{ cfg.address|placeholder }}{% if cfg.address %} <span class="text-secondary">· from {{ cfg.origin.address }}</span>{% endif %}</td></tr>
+        {% if cfg.method == 'tcp' or cfg.method == 'auto' or cfg.method == 'docker' %}
+          <tr><th scope="row">TCP ports</th><td>{{ cfg.ports|join:", "|placeholder }} <span class="text-secondary">· from {{ cfg.origin.ports }}</span></td></tr>
+        {% endif %}
+        {% if snmp %}<tr><th scope="row">SNMP</th><td>{{ snmp }} <span class="text-secondary">· from {{ cfg.origin.snmp }}</span></td></tr>{% endif %}
+        {% if cfg.method == 'ssh' %}<tr><th scope="row">SSH credential</th><td>{{ cfg.ssh_name|placeholder }} <span class="text-secondary">· from {{ cfg.origin.ssh|default:"none" }}</span></td></tr>{% endif %}
+        <tr><th scope="row">Zabbix sync</th><td>{% checkmark cfg.zabbix %}</td></tr>
+      </table>
+      <div class="card-footer text-secondary small">
+        Thứ tự ưu tiên: custom field trên máy → tag job Monitor → hồ sơ giám sát khớp đầu tiên → mặc định.
+        Ngoại lệ cho riêng máy này: <a href="{{ object.get_absolute_url }}edit/">Edit</a> → nhóm custom field Monitoring.
+      </div>
+    </div>
+  </div>
+  <div class="col col-12 col-xl-7">
+    <div class="card">
+      <h2 class="card-header">
+        Result
+        {% if ok is True %}<span class="badge text-bg-green ms-2">Ready</span>{% elif ok is False %}<span class="badge text-bg-red ms-2">Failed</span>{% endif %}
+      </h2>
+      <table class="table table-hover">
+        <thead><tr><th style="width:40px"></th><th>Step</th><th>Detail</th></tr></thead>
+        <tbody>
+        {% for name, passed, detail in steps %}
+          <tr>
+            <td>{% if passed is True %}<i class="mdi mdi-check-circle text-success"></i>{% elif passed is False %}<i class="mdi mdi-close-circle text-danger"></i>{% else %}<i class="mdi mdi-alert-circle text-warning"></i>{% endif %}</td>
+            <td class="text-nowrap">{{ name }}</td>
+            <td>{{ detail }}</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="3" class="text-secondary">Not run yet.</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      <div class="card-footer text-secondary small">
+        Biểu tượng vàng = không ảnh hưởng kết luận (vd. ICMP bị chặn nhưng cổng TCP vẫn mở, hoặc <em>auto</em> sẽ lùi về TCP khi SNMP không trả lời).
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

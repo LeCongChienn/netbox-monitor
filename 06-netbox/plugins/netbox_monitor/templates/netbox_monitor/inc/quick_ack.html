@@ -1,0 +1,12 @@
+{# Nút Ack nhanh cho 1 problem (chỉ dùng NGOÀI form bulk của danh sách). Cần: p, perms, request #}
+{% if p.acknowledged %}
+  <span class="text-success" title="Acknowledged by {{ p.ack_user|default:'—' }}{% if p.ack_time %} · {{ p.ack_time|date:'Y-m-d H:i' }}{% endif %}"><i class="mdi mdi-check-bold"></i></span>
+{% elif perms.netbox_monitor.change_problem %}
+  <form method="post" action="{% url 'plugins:netbox_monitor:problem_ack' pk=p.pk %}" class="d-inline">
+    {% csrf_token %}
+    <input type="hidden" name="return_url" value="{{ request.get_full_path }}">
+    <button type="submit" class="btn btn-sm btn-ghost-green py-0 px-1" title="Acknowledge"><i class="mdi mdi-check"></i> Ack</button>
+  </form>
+{% else %}
+  <span class="text-secondary">—</span>
+{% endif %}

@@ -1,0 +1,13 @@
+<div class="card">
+  <h2 class="card-header">Changes applied</h2>
+  {% include 'netbox_monitor/inc/change_counts.html' with counts=object.result.counts %}
+</div>
+{% if object.topology.warnings or object.result.warnings %}
+  <div class="card">
+    <h2 class="card-header">Warnings</h2>
+    <ul class="list-group list-group-flush">
+      {% for w in object.topology.warnings %}<li class="list-group-item"><i class="mdi mdi-alert text-warning"></i> {{ w }}</li>{% endfor %}
+      {% for w in object.result.warnings %}<li class="list-group-item"><i class="mdi mdi-alert text-warning"></i> {{ w }}</li>{% endfor %}
+    </ul>
+  </div>
+{% endif %}

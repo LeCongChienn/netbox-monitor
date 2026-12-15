@@ -1,0 +1,5 @@
+{% if perms.netbox_monitor.change_networkmap and object.status == 'applied' and not object.is_current %}
+<a href="{{ url }}" class="btn btn-warning" role="button" title="Preview the changes first; nothing is changed until you confirm">
+  <i class="mdi mdi-restore" aria-hidden="true"></i> {{ label }}
+</a>
+{% endif %}

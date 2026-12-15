@@ -1,0 +1,6 @@
+# Luôn dùng xuống dòng LF (shell script / entrypoint hỏng nếu bị đổi sang CRLF khi checkout trên Windows)
+* text=auto eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.png binary
+*.ico binary

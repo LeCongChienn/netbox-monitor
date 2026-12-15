@@ -1,0 +1,22 @@
+{# Trang SSH credential: hướng dẫn chuẩn bị máy đích (không bao giờ hiện bí mật) #}
+<div class="card">
+  <h2 class="card-header">Prepare target hosts</h2>
+  <div class="card-body">
+    {% if object.auth_type == 'key_file' %}
+      {% if public_key %}
+        <p class="mb-1">Public key (<code>{{ object.key_file }}.pub</code>) — thêm vào máy đích:</p>
+        <pre class="mb-2 p-2 bg-body-tertiary" style="white-space:pre-wrap;word-break:break-all;font-size:.8em">{{ public_key }}</pre>
+      {% else %}
+        <p class="text-warning mb-2">Không đọc được <code>{{ key_dir }}/{{ object.key_file }}.pub</code>{% if public_key_error %} ({{ public_key_error }}){% endif %}. Tạo khoá trên máy chủ NetBox: <code>ssh-keygen -t ed25519 -f 06-netbox/secrets/ssh/{{ object.key_file }} -N ""</code></p>
+      {% endif %}
+    {% endif %}
+    <p class="mb-1">Trên mỗi máy Linux cần giám sát (user riêng, <strong>không sudo</strong>):</p>
+    <pre class="mb-2 p-2 bg-body-tertiary" style="white-space:pre-wrap;font-size:.8em">sudo useradd -m -s /bin/sh {{ object.username }}
+sudo install -d -m 700 -o {{ object.username }} -g {{ object.username }} ~{{ object.username }}/.ssh
+# dán public key, giới hạn chỉ IP của NetBox được dùng khoá này:
+echo 'from="&lt;IP NetBox&gt;",no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding &lt;public key&gt;' \
+  | sudo tee ~{{ object.username }}/.ssh/authorized_keys
+sudo chmod 600 ~{{ object.username }}/.ssh/authorized_keys; sudo chown {{ object.username }}: ~{{ object.username }}/.ssh/authorized_keys</pre>
+    <p class="mb-0 text-secondary">Lệnh NetBox chạy là cố định, chỉ đọc (<code>/proc</code>, <code>/sys</code>, <code>df</code>, <code>ip</code>). Host key được ghi nhớ lần đầu (<a href="{% url 'plugins:netbox_monitor:sshhostkey_list' %}">SSH host keys</a>); khoá đổi thì NetBox từ chối kết nối, không gửi thông tin đăng nhập.</p>
+  </div>
+</div>

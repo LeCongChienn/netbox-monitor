@@ -1,0 +1,103 @@
+{% extends 'generic/_base.html' %}
+{% load helpers %}
+{% load form_helpers %}
+{# Scan & discovery: chọn loại quét (tab) → điền form của chính script → Start scan; bên phải: các lần chạy gần đây #}
+
+{% block title %}Scan &amp; discovery{% endblock %}
+
+{% block subtitle %}
+  <div class="text-secondary">Start a scan or sync by hand. Results open in the job page (log of every host).</div>
+{% endblock %}
+
+{% block control-buttons %}
+  {% if running %}{% include 'netbox_monitor/inc/autorefresh.html' with seconds=10 %}{% endif %}
+  <a href="{% url 'plugins:netbox_monitor:coverage' %}" class="btn btn-outline-secondary"><i class="mdi mdi-shield-check-outline"></i> Monitoring coverage</a>
+{% endblock %}
+
+{% block tabs %}
+  <ul class="nav nav-tabs">
+    {% for key, file, cls, title, icon, desc in scans %}
+      <li class="nav-item">
+        <a class="nav-link{% if current.0 == key %} active{% endif %}" href="{% url 'plugins:netbox_monitor:scan_run' key=key %}">
+          <i class="mdi {{ icon }}"></i> {{ title }}
+        </a>
+      </li>
+    {% endfor %}
+  </ul>
+{% endblock %}
+
+{% block content %}
+{% if not worker_ok %}
+  <div class="alert alert-danger"><i class="mdi mdi-alert"></i> <strong>Worker is not running</strong> — scans cannot start. Chạy: <code>cd 06-netbox &amp;&amp; docker compose up -d netbox-worker</code></div>
+{% endif %}
+<div class="row">
+  <div class="col col-12 col-xl-7">
+    <div class="card">
+      <h2 class="card-header"><i class="mdi {{ current.4 }} me-1"></i>{{ current.3 }}</h2>
+      <div class="card-body">
+        <p class="text-secondary">{{ current.5 }}</p>
+        {% if form %}
+          <form action="{% url 'plugins:netbox_monitor:scan_run' key=current.0 %}" method="post" class="object-edit">
+            {% csrf_token %}
+            {% for group, fields in script_class.get_fieldsets %}
+              {% if fields %}
+                <div class="field-group mb-4">
+                  <div class="row"><h3 class="col-9 offset-3 fs-4">{% if group == 'Script Data' %}Options{% elif group == 'Script Execution Parameters' %}Run{% else %}{{ group }}{% endif %}</h3></div>
+                  {% for name in fields %}
+                    {% with field=form|getfield:name %}{% render_field field %}{% endwith %}
+                  {% endfor %}
+                </div>
+              {% endif %}
+            {% endfor %}
+            <div class="text-end">
+              {% if can_run and worker_ok %}
+                <button type="submit" class="btn btn-primary"><i class="mdi mdi-play"></i> Start scan</button>
+              {% else %}
+                <button type="button" class="btn btn-primary" disabled title="{% if not can_run %}Bạn chưa có quyền chạy script (extras.run_script){% else %}Worker không chạy{% endif %}"><i class="mdi mdi-play"></i> Start scan</button>
+              {% endif %}
+            </div>
+          </form>
+        {% else %}
+          <div class="alert alert-danger mb-0">Không nạp được script — xem Customization → Scripts.</div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <div class="col col-12 col-xl-5">
+    <div class="card">
+      <h2 class="card-header">Recent runs</h2>
+      {% if jobs %}
+        <div class="table-responsive">
+          <table class="table table-hover card-table">
+            <thead><tr><th>Scan</th><th>Status</th><th>By</th><th>Started</th><th></th></tr></thead>
+            <tbody>
+              {% for j in jobs %}
+                <tr>
+                  <td>{{ j.scan_title }}</td>
+                  <td>{% badge j.get_status_display bg_color=j.get_status_color %}</td>
+                  <td>{{ j.user|placeholder }}</td>
+                  <td class="text-nowrap" title="{{ j.created|isodatetime }}">{% if j.started %}{{ j.started|timesince }} ago{% elif j.scheduled %}at {{ j.scheduled|isodatetime }}{% else %}queued{% endif %}</td>
+                  <td class="text-end"><a href="{% url 'extras:script_result' job_pk=j.pk %}" class="btn btn-sm btn-outline-secondary">Result</a></td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <div class="card-body text-secondary">No manual runs yet. Pick a scan on the left and click <strong>Start scan</strong>.</div>
+      {% endif %}
+    </div>
+    <div class="card">
+      <h2 class="card-header">What runs automatically</h2>
+      <div class="card-body small">
+        <ul class="mb-0">
+          <li><strong>Health check</strong> — mỗi phút, tự động (giám sát ping / cổng / SNMP / SSH / Docker).</li>
+          <li><strong>Network scan, Hardware sync, Zabbix sync</strong> — chỉ chạy khi bấm <em>Start scan</em>, hoặc đặt lịch bằng ô <em>Recurs every</em> trong form.</li>
+          <li><strong>Inventory sync</strong> (vCenter / Proxmox / BMC) — nút riêng ở <a href="{% url 'plugins:netbox_monitor:inventory_overview' %}">Inventory sync</a>.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

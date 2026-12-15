@@ -1,0 +1,18 @@
+{% extends 'generic/object_list.html' %}
+{# Danh sách Hồ sơ giám sát + giải thích ngắn cách NetBox ánh xạ đối tượng vào giám sát #}
+
+{% block content %}
+<div class="alert alert-info mb-3">
+  <div class="mb-1"><i class="mdi mdi-information-outline"></i> Monitoring profile quyết định Device/VM nào được giám sát và giám sát thế nào</div>
+  <ol class="mb-1 ps-3">
+    <li>Mỗi Device/VM được so với các hồ sơ <strong>đang bật</strong>, theo <strong>Weight</strong> (số nhỏ trước). <strong>Hồ sơ khớp đầu tiên</strong> được dùng.</li>
+    <li>Hồ sơ bật <em>Auto-enroll</em> thì mọi đối tượng khớp đều được giám sát. Nếu tắt, hồ sơ chỉ cấp cấu hình cho đối tượng đã gắn tag <code>monitor</code>.</li>
+    <li>Custom field <code>mon_method</code> / <code>mon_address</code> / <code>mon_ports</code> / <code>mon_snmp_community</code> trên từng máy <strong>ghi đè</strong> hồ sơ. Tag <code>no-monitor</code> loại trừ hẳn một máy.</li>
+  </ol>
+  <div>
+    <a href="{% url 'plugins:netbox_monitor:coverage' %}"><i class="mdi mdi-radar"></i> Monitoring coverage</a>: xem máy nào đang được giám sát, máy nào chưa, và vì sao.
+    · <a href="{% url 'plugins:netbox_monitor:snmpcredential_list' %}"><i class="mdi mdi-key-variant"></i> SNMP credential</a>
+  </div>
+</div>
+{{ block.super }}
+{% endblock %}

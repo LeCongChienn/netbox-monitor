@@ -1,0 +1,17 @@
+# Collector của lab WSL. Nguồn (vCenter / Proxmox / BMC), lịch chạy, chính sách duyệt... cấu hình trên giao diện
+# NetBox: Monitor -> Inventory sync. File này chỉ còn cách collector kết nối tới NetBox + nơi lưu state.
+# (Các khối `sources` / `policy` / `defaults` chỉ dùng cho lệnh tay `run` — xem config.example.yaml.)
+
+netbox:
+  url: http://netbox-web        # nginx của stack netbox trên mạng labnet
+  token_env: NETBOX_TOKEN       # file ./secrets/netbox_token (bootstrap tạo)
+  verify_tls: true
+
+run:
+  dry_run: true                 # chỉ áp dụng cho lệnh tay `run`; daemon theo "Allow writing" trong NetBox
+  state_dir: /data
+  max_workers: 2
+
+defaults:
+  server_role: server
+  chassis_role: blade-chassis

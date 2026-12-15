@@ -1,0 +1,27 @@
+{# Đối tượng mà hồ sơ này đang áp dụng (hồ sơ khớp đầu tiên của đối tượng) #}
+<div class="card">
+  <h2 class="card-header">
+    Objects using this profile ({{ match_total }}, {{ match_monitored }} monitored)
+    <div class="card-actions"><a href="{% url 'plugins:netbox_monitor:coverage' %}?profile={{ object.pk }}">Open in Monitoring coverage <i class="mdi mdi-arrow-right"></i></a></div>
+  </h2>
+  {% if shadowed %}<div class="card-body text-warning">{{ shadowed }}</div>{% endif %}
+  <div class="table-responsive">
+    <table class="table table-sm table-hover card-table">
+      <thead><tr><th>Name</th><th>Type</th><th>Site</th><th>Monitoring status</th><th>Method</th><th>Address</th><th>Note</th><th></th></tr></thead>
+      {% for c in matches %}
+        <tr>
+          <td><a href="{{ c.obj.get_absolute_url }}">{{ c.obj }}</a></td>
+          <td>{{ c.kind|upper }}</td>
+          <td>{{ c.obj.site|default:"" }}</td>
+          <td>{% if c.monitored %}<span class="badge text-bg-green">Monitored ({{ c.source }})</span>{% else %}<span class="badge text-bg-secondary">No</span>{% endif %}</td>
+          <td>{{ c.method_label }}{% if c.origin.method == 'custom field' %} <span class="text-warning" title="custom field mon_method overrides the profile">(override)</span>{% endif %}</td>
+          <td>{{ c.address|default:"—" }}</td>
+          <td class="text-secondary">{% if not c.monitored %}{{ c.reason }}{% endif %}</td>
+          <td><a href="{% url 'plugins:netbox_monitor:host_test' kind=c.kind pk=c.obj.pk %}" title="Connectivity test"><i class="mdi mdi-lan-check"></i></a></td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="8" class="text-secondary">No matching objects (or they matched a higher-priority profile).</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+</div>

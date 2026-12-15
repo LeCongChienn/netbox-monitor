@@ -1,0 +1,38 @@
+# Inventory collector (chỉ đọc vCenter / Proxmox / BMC -> ghi NetBox qua API bằng user sync-bot).
+# Chạy thường trực ở chế độ daemon: mỗi 30 s hỏi NetBox (Monitor -> Inventory sync) xem có lần chạy nào cần làm.
+# Mọi thao tác (thêm nguồn, chạy, duyệt, lịch) làm trên giao diện NetBox. Chỉ có kết nối RA từ collector.
+#   docker compose up -d --build            # khởi động / cập nhật
+#   docker compose logs -f collector
+#   docker compose run --rm collector check-config     # lệnh tay (tuỳ chọn), xem collector/__main__.py
+name: collector
+
+services:
+  collector:
+    build: .
+    image: my-inventory-collector:1.0
+    command: ["daemon"]
+    restart: unless-stopped
+    env_file: .env                       # chỉ biến không bí mật (COLLECTOR_POLL...) — secret để trong ./secrets
+    environment:
+      COLLECTOR_CONFIG: /etc/collector/config.yaml
+    volumes:
+      - ./config.yaml:/etc/collector/config.yaml:ro
+      - ./secrets:/run/secrets:ro        # mỗi secret một file, tên = "secret name" viết thường (vd bmc_password)
+      - collector-data:/data             # state (đếm lần thiếu -> stale), bản sao báo cáo từng lần chạy
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    user: "1000:1000"
+    mem_limit: 512m
+    pids_limit: 128
+    networks: [labnet, default]
+
+volumes:
+  collector-data:
+
+networks:
+  labnet:
+    external: true

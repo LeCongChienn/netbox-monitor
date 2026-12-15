@@ -1,0 +1,5 @@
+<div class="mb-1">
+  <a href="{% url 'plugins:netbox_monitor:item' pk=item.pk %}?period={{ period }}">{{ item.object }} · {{ item.name }}</a>
+  <span class="float-end">{{ last }}</span>
+</div>
+{{ chart }}

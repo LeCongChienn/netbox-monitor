@@ -1,0 +1,5 @@
+# Thư viện cài thêm ngoài requirements.txt của NetBox (dùng cho custom script)
+# pysnmp: script HealthCheck đọc uptime / CPU / RAM / disk / trạng thái interface qua SNMP
+pysnmp>=7.1,<8
+# paramiko: giám sát / thu thập cấu hình qua SSH (agentless, chỉ cần cổng 22) - phương thức "ssh", tag job Inventory
+paramiko>=3.4,<5

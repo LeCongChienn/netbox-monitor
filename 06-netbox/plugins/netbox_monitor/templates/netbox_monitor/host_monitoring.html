@@ -1,0 +1,190 @@
+{% extends 'generic/object.html' %}
+{% load netbox_monitor_tags %}
+{# Tab "Monitoring" trên trang Device / VM: thanh thao tác → problem, latest data, interface | trạng thái, cấu hình, trigger #}
+
+{% block content %}
+{# ---------- Thanh trạng thái + thao tác nhanh ---------- #}
+<div class="card mb-3">
+  <div class="card-body py-2 d-flex flex-wrap align-items-center gap-2">
+    {% status_badge mon.status pulse=True %}
+    <span class="text-secondary small">{% if mon.checked %}Last check {{ mon.checked }}{% else %}Never checked{% endif %}{% if monitored %} · {{ mcfg.method_label }}{% if mcfg.address %} · {{ mcfg.address }}{% endif %}{% endif %}</span>
+    {% if problems_open %}<span class="badge bg-red-lt">{{ problems_open|length }} active problem{{ problems_open|length|pluralize }}</span>{% endif %}
+    <div class="ms-auto d-flex flex-wrap gap-2">
+      <a href="{% url 'plugins:netbox_monitor:host_test' kind=kind pk=object.pk %}" class="btn btn-sm btn-primary"><i class="mdi mdi-lan-check"></i> Test connection</a>
+      <a href="{% url 'plugins:netbox_monitor:latest' %}?host={{ object.name|urlencode }}" class="btn btn-sm btn-outline-secondary"><i class="mdi mdi-table"></i> Latest data</a>
+      <a href="{% url 'plugins:netbox_monitor:problem_list' %}?{{ problem_filter }}" class="btn btn-sm btn-outline-secondary"><i class="mdi mdi-history"></i> Problem history</a>
+      {% if perms.netbox_monitor.add_webcheck %}<a href="{% url 'plugins:netbox_monitor:webcheck_add' %}?{{ trigger_filter }}&return_url={{ request.path }}" class="btn btn-sm btn-outline-secondary"><i class="mdi mdi-web-plus"></i> Add web check</a>{% endif %}
+      {% if zabbix_url %}<a href="{{ zabbix_url }}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-secondary"><i class="mdi mdi-open-in-new"></i> Zabbix</a>{% endif %}
+      {% include 'netbox_monitor/inc/autorefresh.html' with seconds=60 %}
+    </div>
+  </div>
+</div>
+
+{% if not monitored %}
+  <div class="alert alert-info d-flex align-items-center">
+    <i class="mdi mdi-information-outline fs-2 me-2"></i>
+    <div class="flex-fill">Host not monitored: {{ mcfg.reason }}.</div>
+    <a href="{% url 'plugins:netbox_monitor:coverage' %}?q={{ object.name|urlencode }}" class="btn btn-sm btn-info ms-2">Enable in Coverage</a>
+    <a href="{% url 'plugins:netbox_monitor:tagjob_list' %}" class="btn btn-sm btn-outline-info ms-2">Tag jobs</a>
+  </div>
+{% endif %}
+{% if maintenance %}
+  <div class="alert alert-warning"><i class="mdi mdi-wrench"></i> In maintenance <a href="{{ maintenance.get_absolute_url }}">{{ maintenance }}</a> {% if maintenance.end %}until {{ maintenance.end|date:"Y-m-d H:i" }}{% else %}until the tag is removed{% endif %} ({{ maintenance.get_mode_display }})</div>
+{% endif %}
+
+<div class="row">
+  <div class="col-lg-8">
+    {# ---------- Active problems ---------- #}
+    <div class="card mb-3">
+      <h2 class="card-header">
+        Active problems
+        <div class="card-actions"><a href="{% url 'plugins:netbox_monitor:problem_list' %}?{{ problem_filter }}">History <i class="mdi mdi-arrow-right"></i></a></div>
+      </h2>
+      <table class="table table-sm card-table">
+        {% for p in problems_open %}
+          <tr>
+            <td><span class="badge text-bg-{{ p.get_severity_color }}">{{ p.get_severity_display }}</span></td>
+            <td><a href="{{ p.get_absolute_url }}">{{ p.name }}</a><div class="text-secondary">{{ p.opdata }}</div></td>
+            <td class="text-nowrap">{{ p.started|date:"m-d H:i" }}</td>
+            <td class="text-nowrap">{{ p.duration_display }}</td>
+            <td class="text-end text-nowrap">{% include 'netbox_monitor/inc/quick_ack.html' %}</td>
+          </tr>
+        {% empty %}
+          <tr><td class="text-success"><i class="mdi mdi-check-circle"></i> No active problems</td></tr>
+        {% endfor %}
+      </table>
+    </div>
+
+    {# ---------- Latest data theo nhóm ---------- #}
+    {% for name, rows in groups %}
+      <div class="card mb-3">
+        <h2 class="card-header">{{ name }}</h2>
+        <table class="table table-sm card-table">
+          {% for r in rows %}
+            <tr class="{% if r.stale %}text-secondary{% endif %}">
+              <td>{{ r.item.name }} <code class="ms-1">{{ r.item.key }}</code></td>
+              <td class="text-end text-nowrap">{{ r.value }}</td>
+              <td class="text-end" style="width:130px">{{ r.spark }}</td>
+              <td style="width:30px"><a href="{% url 'plugins:netbox_monitor:item' pk=r.item.pk %}" title="Graph"><i class="mdi mdi-chart-line"></i></a></td>
+            </tr>
+          {% endfor %}
+        </table>
+      </div>
+    {% empty %}
+      <div class="alert alert-secondary">No data yet. HealthCheck (every minute) creates items on its next run.</div>
+    {% endfor %}
+
+    {# ---------- Interface ---------- #}
+    {% if ifaces %}
+      <div class="card mb-3">
+        <h2 class="card-header">Interface</h2>
+        <div class="table-responsive">
+          <table class="table table-sm card-table">
+            <thead><tr><th>Interface</th><th>Status</th><th class="text-end">In</th><th class="text-end">Out</th><th class="text-end">Util in / out</th><th class="text-end">Errors/min</th><th>Traffic 3h</th></tr></thead>
+            {% for name, d in ifaces.items %}
+              <tr>
+                <td>{{ name }}</td>
+                <td>{% if d.status %}<span class="badge text-bg-{% if d.status.item.last_value >= 1 %}green{% else %}red{% endif %}">{{ d.status.value }}</span>{% endif %}</td>
+                <td class="text-end">{% if d.in %}<a href="{% url 'plugins:netbox_monitor:item' pk=d.in.item.pk %}">{{ d.in.value }}</a>{% endif %}</td>
+                <td class="text-end">{% if d.out %}<a href="{% url 'plugins:netbox_monitor:item' pk=d.out.item.pk %}">{{ d.out.value }}</a>{% endif %}</td>
+                <td class="text-end">{% if d.in_util %}{{ d.in_util.value }} / {{ d.out_util.value }}{% endif %}</td>
+                <td class="text-end">{% if d.errors %}{{ d.errors.value }}{% endif %}</td>
+                <td style="width:130px">{% if d.in %}{{ d.in.spark }}{% endif %}</td>
+              </tr>
+            {% endfor %}
+          </table>
+        </div>
+      </div>
+    {% endif %}
+  </div>
+
+  <div class="col-lg-4">
+    <div class="card mb-3">
+      <h2 class="card-header">Status</h2>
+      <table class="table table-sm card-table attr-table">
+        <tr><th scope="row">Status</th><td>{% status_badge mon.status %}</td></tr>
+        <tr><th scope="row">Details</th><td>{{ mon.message|default:"—" }}</td></tr>
+        <tr><th scope="row">Last check</th><td>{{ mon.checked|default:"—" }}</td></tr>
+      </table>
+    </div>
+
+    <div class="card mb-3">
+      <h2 class="card-header">Monitoring configuration</h2>
+      <table class="table table-sm card-table attr-table">
+        <tr><th scope="row">Source</th><td>{% if mcfg.monitored %}{% if mcfg.source == 'tag' %}tag <code>monitor</code>{% else %}auto-enroll profile{% endif %}{% else %}—{% endif %}</td></tr>
+        <tr><th>Profile</th><td>{% if mcfg.profile %}<a href="{{ mcfg.profile.get_absolute_url }}">{{ mcfg.profile }}</a>{% else %}<span class="text-secondary">none</span>{% endif %}</td></tr>
+        <tr><th>Method</th><td>{{ mcfg.method_label }} <span class="text-secondary">← {{ mcfg.origin.method }}</span></td></tr>
+        <tr><th>Address</th><td><span>{{ mcfg.address|default:"—" }}</span> <span class="text-secondary">← {{ mcfg.origin.address }}</span></td></tr>
+        {% if mcfg.uses_snmp %}<tr><th>SNMP</th><td>v{{ mcfg.snmp.version }} · {{ mcfg.snmp.name }}</td></tr>{% endif %}
+      </table>
+    </div>
+
+    <div class="card mb-3">
+      <h2 class="card-header">
+        Web check
+        <div class="card-actions">
+          {% if perms.netbox_monitor.add_webcheck %}<a href="{% url 'plugins:netbox_monitor:webcheck_add' %}?{{ trigger_filter }}&return_url={{ request.path }}"><i class="mdi mdi-plus-thick"></i> Add</a>{% endif %}
+        </div>
+      </h2>
+      <table class="table table-sm card-table">
+        {% for w in web_checks %}
+          <tr>
+            <td class="text-nowrap">{{ w.status_label }}</td>
+            <td><a href="{{ w.get_absolute_url }}">{{ w.name }}</a><div class="text-secondary text-truncate" style="max-width:220px">{{ w.url }}</div></td>
+            <td class="text-end text-nowrap">{% if w.last_time is not None %}{{ w.last_time|floatformat:0 }} ms{% endif %}</td>
+          </tr>
+        {% empty %}
+          <tr><td class="text-secondary">None (HTTP checks for services on this host)</td></tr>
+        {% endfor %}
+      </table>
+    </div>
+
+    <div class="card mb-3">
+      <h2 class="card-header">Linked templates</h2>
+      <ul class="list-group list-group-flush">
+        {% for t in templates %}
+          <li class="list-group-item"><a href="{{ t.get_absolute_url }}">{{ t }}</a>{% if t.apply_to_all %} <span class="text-secondary">(all hosts)</span>{% endif %}</li>
+        {% empty %}
+          <li class="list-group-item text-secondary">No matching templates</li>
+        {% endfor %}
+      </ul>
+    </div>
+
+    <div class="card mb-3">
+      <h2 class="card-header">
+        Effective triggers ({{ triggers|length }})
+        <div class="card-actions">
+          {% if perms.netbox_monitor.add_trigger %}<a href="{% url 'plugins:netbox_monitor:trigger_add' %}?{{ trigger_filter }}&return_url={{ request.path }}" title="Add a host-level trigger (overrides the template trigger with the same item key)"><i class="mdi mdi-plus-thick"></i> Host override</a>{% endif %}
+        </div>
+      </h2>
+      <table class="table table-sm card-table">
+        {% for t in triggers %}
+          <tr>
+            <td><span class="badge text-bg-{{ t.get_severity_color }}">{{ t.get_severity_display }}</span></td>
+            <td><a href="{{ t.get_absolute_url }}">{{ t.name }}</a><div class="text-secondary">{{ t.expression }}</div></td>
+            <td class="text-secondary">{% if t.template_id %}template{% else %}host{% endif %}</td>
+          </tr>
+        {% empty %}
+          <tr><td class="text-secondary">None</td></tr>
+        {% endfor %}
+      </table>
+    </div>
+
+    <div class="card mb-3">
+      <h2 class="card-header">Recently resolved</h2>
+      <table class="table table-sm card-table">
+        {% for p in problems_recent %}
+          <tr>
+            <td><span class="badge text-bg-{{ p.get_severity_color }}">{{ p.get_severity_display }}</span></td>
+            <td><a href="{{ p.get_absolute_url }}">{{ p.name }}</a></td>
+            <td class="text-nowrap">{{ p.started|date:"m-d H:i" }}</td>
+            <td class="text-nowrap">{{ p.duration_display }}</td>
+          </tr>
+        {% empty %}
+          <tr><td class="text-secondary">None</td></tr>
+        {% endfor %}
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

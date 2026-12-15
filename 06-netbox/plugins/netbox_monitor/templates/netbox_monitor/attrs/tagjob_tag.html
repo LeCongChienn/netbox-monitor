@@ -1,0 +1,1 @@
+{% load helpers %}<a href="{{ object.tag.get_absolute_url }}" class="text-decoration-none"><span class="badge" style="color: {{ object.tag.color|fgcolor }}; background-color: #{{ object.tag.color }}"{% if object.tag.description %} title="{{ object.tag.description }}"{% endif %}>{{ object.tag }}</span></a>
