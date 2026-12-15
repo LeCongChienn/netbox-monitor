@@ -144,6 +144,10 @@ info "chờ NetBox healthy..."
 wait_healthy 06-netbox netbox 1500 || die "NetBox chưa healthy sau 25 phút — xem: cd 06-netbox && docker compose logs netbox"
 info "NetBox đã chạy"
 
+say "Đăng ký custom script + hẹn HealthCheck mỗi phút"
+( cd 06-netbox && docker compose exec -T netbox python manage.py shell < setup/register_scripts.py 2>&1 \
+      | grep -E '^\[(OK|FAIL)\]' | sed 's/^/    /' )
+
 if [ "$ALL" = 1 ]; then
     say "Zabbix"
     ( cd 07-zabbix && docker compose up -d )
