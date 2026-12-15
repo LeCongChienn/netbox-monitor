@@ -30,7 +30,8 @@ elif hc.jobs.filter(interval__isnull=False, status__in=['pending', 'scheduled', 
     print('[OK] HealthCheck đã được hẹn chạy định kỳ')
 else:
     # notifications=on_failure: chạy mỗi phút, báo "job completed" mỗi lần sẽ làm đầy chuông thông báo
-    job = ScriptJob.enqueue(instance=hc, user=su, schedule_at=timezone.now(), interval=1, data={}, commit=True,
+    # name: không đặt thì job mang tên chung "Run Script", khó nhận ra trong danh sách Jobs
+    job = ScriptJob.enqueue(instance=hc, name=hc.name, user=su, schedule_at=timezone.now(), interval=1, data={}, commit=True,
                             notifications='on_failure', job_timeout=hc.python_class.job_timeout)
     print(f'[OK] hẹn HealthCheck mỗi 1 phút (job #{job.pk})')
 
