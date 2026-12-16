@@ -4,11 +4,11 @@
 #
 #   git clone <repo> docker-lab && cd docker-lab
 #   bash install.sh                 # chỉ NetBox
-#   bash install.sh --all           # NetBox + Zabbix + DNS + proxy + inventory collector
+#   bash install.sh --all           # NetBox + inventory collector (+ Zabbix / DNS / proxy nếu có thư mục)
 #
 # Tuỳ chọn:
 #   --ip <địa chỉ>   IP của máy này (mặc định: tự dò). Thay IP cũ 172.30.61.10 trong cấu hình DNS/proxy.
-#   --all            cài cả 07-zabbix, 08-dns-dhcp, 09-proxy, 10-collector
+#   --all            cài thêm 10-collector; 07-zabbix, 08-dns-dhcp, 09-proxy không có trong repo -> chỉ cài nếu có thư mục
 #   --with-cron      thêm cron backup NetBox hằng ngày 02:15
 #   --no-start       chỉ tạo .env / khoá / quyền file, không build / chạy container
 #
@@ -149,12 +149,19 @@ say "Đăng ký custom script + hẹn HealthCheck mỗi phút"
       | grep -E '^\[(OK|FAIL)\]' | sed 's/^/    /' )
 
 if [ "$ALL" = 1 ]; then
-    say "Zabbix"
-    ( cd 07-zabbix && docker compose up -d )
-    say "DNS nội bộ (dnsmasq, $IP:53)"
-    ( cd 08-dns-dhcp && docker compose up -d --build ) || info "DNS không chạy được (cổng 53 trên $IP đã bị chiếm?) — bỏ qua"
-    say "Reverse proxy (:80)"
-    ( cd 09-proxy && docker compose up -d ) || info "proxy không chạy được (cổng 80 đã bị chiếm?) — bỏ qua"
+    # 07 / 08 / 09 không có trong repo: chỉ cài khi thư mục tồn tại trên máy
+    if [ -d 07-zabbix ]; then
+        say "Zabbix"
+        ( cd 07-zabbix && docker compose up -d )
+    fi
+    if [ -d 08-dns-dhcp ]; then
+        say "DNS nội bộ (dnsmasq, $IP:53)"
+        ( cd 08-dns-dhcp && docker compose up -d --build ) || info "DNS không chạy được (cổng 53 trên $IP đã bị chiếm?) — bỏ qua"
+    fi
+    if [ -d 09-proxy ]; then
+        say "Reverse proxy (:80)"
+        ( cd 09-proxy && docker compose up -d ) || info "proxy không chạy được (cổng 80 đã bị chiếm?) — bỏ qua"
+    fi
 
     say "Inventory collector: tạo user sync-bot + token (bootstrap một lần)"
     if [ -f 10-collector/secrets/netbox_token ] || $SUDO test -f 10-collector/secrets/netbox_token; then
@@ -204,5 +211,5 @@ bash security/check.sh 2>&1 | grep -E '^\[(FAIL|WARN)\]|Kết quả' || true
 say "HOÀN TẤT"
 info "NetBox:   http://$IP:8888   (user: $(sed -n 's/^DJANGO_SUPERUSER_USERNAME=//p' 06-netbox/.env))"
 info "Mật khẩu: grep DJANGO_SUPERUSER_PASSWORD 06-netbox/.env   (đổi ngay sau khi đăng nhập)"
-[ "$ALL" = 1 ] && info "Zabbix:   http://$IP:8081   (Admin / zabbix mặc định của Zabbix — đổi ngay)"
+[ "$ALL" = 1 ] && [ -d 07-zabbix ] && info "Zabbix:  http://$IP:8081   (Admin / zabbix mặc định của Zabbix — đổi ngay)"
 info "Sau mỗi lần sửa cấu hình: bash security/check.sh  rồi  bash security/check.sh --update"

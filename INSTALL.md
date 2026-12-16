@@ -21,7 +21,7 @@ sudo usermod -aG docker $USER && newgrp docker
 git clone <địa chỉ repo> docker-lab      # clone NGAY TRONG Linux, không clone qua Windows (lỗi CRLF)
 cd docker-lab
 bash install.sh                 # chỉ NetBox  -> http://<IP>:8888
-bash install.sh --all           # + Zabbix (:8081), DNS nội bộ, reverse proxy (:80), inventory collector
+bash install.sh --all           # + inventory collector
 ```
 Tuỳ chọn: `--ip <IP>` (mặc định tự dò), `--with-cron` (backup DB 02:15 hằng ngày), `--no-start`.
 
@@ -31,7 +31,7 @@ Tuỳ chọn: `--ip <IP>` (mặc định tự dò), `--with-cron` (backup DB 02:
 | Việc | Ở đâu |
 |---|---|
 | Email cảnh báo, Zabbix API token, Telegram | bỏ comment trong `06-netbox/.env` → `cd 06-netbox && docker compose up -d` |
-| Truy cập bằng tên `netbox.lab.internal` | trỏ DNS máy client về IP máy này (cần `--all`) |
+| Truy cập bằng tên `netbox.lab.internal` | trỏ DNS / file hosts máy client về IP máy này, mở `http://netbox.lab.internal:8888` (repo không kèm DNS nội bộ và reverse proxy) |
 | Khoá SSH giám sát agentless | Monitor → Settings → Credentials (SSH): hiện khoá công khai + lệnh mẫu cho máy đích |
 | Kiểm tra bảo mật sau mỗi lần sửa | `bash security/check.sh` rồi `bash security/check.sh --update` |
 
@@ -44,5 +44,5 @@ bash ../security/check.sh --update
 ```
 
 ## Không đưa lên git
-`.env`, `*/secrets/`, `06-netbox/backups/`, `security/manifest.sha256` (đã có trong `.gitignore`).
+`.env`, `*/secrets/`, `06-netbox/backups/`, `security/manifest.sha256`, các stack `07-zabbix/`, `08-dns-dhcp/`, `09-proxy/` (đã có trong `.gitignore`).
 Repo nên để **private**.

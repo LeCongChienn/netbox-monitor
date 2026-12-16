@@ -14,6 +14,11 @@ id_*
 *.tgz
 *.tar.gz
 
+# ---- Stack chỉ chạy trên máy này, không đưa lên GitHub ----
+/07-zabbix/
+/08-dns-dhcp/
+/09-proxy/
+
 # ---- Mã băm toàn vẹn: gắn với từng máy, tạo lại bằng: bash security/check.sh --update ----
 security/manifest.sha256
 
