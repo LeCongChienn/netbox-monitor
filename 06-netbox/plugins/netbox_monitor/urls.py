@@ -12,6 +12,8 @@ urlpatterns = [
     # Scan & discovery: nút chạy các script quét / đồng bộ
     path('scan/', scan_views.ScanView.as_view(), name='scan'),
     path('scan/<str:key>/', scan_views.ScanView.as_view(), name='scan_run'),
+    # không đặt dưới scan/: sidebar tô sáng mục có link là tiền tố của URL
+    path('scan-review/', scan_views.ScanReviewView.as_view(), name='scan_review'),
 
     # Inventory sync (điều khiển collector 10-collector bằng giao diện)
     path('inventory/', invsync_views.InventoryOverviewView.as_view(), name='inventory'),

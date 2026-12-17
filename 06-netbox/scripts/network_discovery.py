@@ -1,21 +1,18 @@
-"""Custom script: quét hệ thống thật và đồng bộ vào NetBox (giống Network discovery của Zabbix, nhưng NetBox là đích).
+"""Custom script "Scan": tìm máy mới + cập nhật thông tin máy đã có, trong MỘT lần chạy.
 
-Hai nguồn:
-  1. Quét mạng các Prefix trong IPAM (mặc định: prefix gắn tag "discover"):
-       ping ICMP + cổng TCP (mặc định CHỈ cổng 22/SSH: nhiều nơi đóng mọi cổng khác vì bảo mật)
-       + banner SSH (đoán OS mà không cần đăng nhập) + đăng nhập SSH nếu chọn SSH credential (hostname, OS, CPU,
-       RAM, interface) + SNMP (thử lần lượt các SNMP credential, nếu có) + DNS ngược
-       - IP chưa có trong IPAM            -> tạo IP Address (tag "discovered")
-       - IP mới + chưa có máy tương ứng   -> tạo Device hoặc VM (đoán theo các máy đã có cùng prefix), interface eth0,
-                                             Primary IPv4, platform đoán từ sysDescr / cổng mở, mon_method phù hợp
-       - IP đã có và đã gắn máy           -> chỉ báo "đang sống"
-       - IP đã có trong IPAM nhưng không trả lời -> chỉ báo, không xoá gì
-  2. Docker (qua docker-proxy, chỉ đọc): container chưa có -> VM trong cluster Docker (interface theo network, IP),
-     container đã bị xoá -> VM chuyển Offline; container xuất hiện lại -> Active.
-
-NetBox vẫn là nguồn sự thật: không xoá đối tượng nào, mặc định chỉ xem trước (bỏ chọn Commit).
-Có thể đặt lịch (vd. mỗi 60 phút, có Commit) để NetBox tự cập nhật theo hệ thống.
-Máy mới gắn tag "discovered" -> lọc ở Monitor -> Phủ giám sát hoặc danh sách Device/VM ?tag=discovered.
+Phạm vi: các Prefix chọn (bỏ trống = prefix Active gắn tag "discover") và/hoặc các Device / VM chọn.
+Mỗi IP trả lời (ping / cổng TCP) được xếp vào một nhóm (xem netbox_monitor/scanhost.py):
+  Managed  : IP đã gắn cho Device/VM trong NetBox -> TỰ cập nhật (SSH: OS, CPU/RAM/disk, interface, MAC, IP;
+             SNMP: interface, tốc độ, serial). Chỉ thêm / điền chỗ trống, không xoá gì, có changelog.
+  Ours     : chứng minh được là máy của mình (đăng nhập được bằng SSH key / SNMP v3 của mình, hoặc nằm trong
+             IP Range gắn tag "managed") -> đưa vào trang duyệt (Monitor -> Scan & discovery -> Review), tick sẵn
+  Unknown  : có trả lời nhưng không chứng minh được -> trang duyệt, không tick sẵn
+  External : IP Range gắn tag "external" hoặc đã bị đánh dấu "bên ngoài" (nhớ theo IP + SSH host key) -> bỏ qua,
+             không đăng nhập, không gửi credential
+Máy mới KHÔNG được tạo tự động: chỉ tạo khi bấm Approve ở trang duyệt.
+Mật khẩu SSH và community SNMP v2c chỉ được gửi tới máy Managed hoặc trong IP Range "managed".
+IP đã có trong IPAM nhưng chưa gắn máy (vd. gateway) -> chỉ báo, không đưa vào hàng chờ.
+Docker (qua docker-proxy, chỉ đọc) là hạ tầng của chính mình: container mới -> VM, container mất -> Offline.
 """
 import asyncio
 import ipaddress
@@ -23,41 +20,29 @@ import json
 import os
 import re
 import socket
-import urllib.parse
 import urllib.request
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 from django.utils import timezone
-from django.utils.text import slugify
 
-from dcim.models import Device, DeviceRole, DeviceType, Interface, Manufacturer, Platform, Site
+from dcim.models import Device, DeviceRole, Platform, Site
 from extras.models import Tag
 from extras.scripts import BooleanVar, MultiObjectVar, ObjectVar, Script, StringVar
 from ipam.models import IPAddress, Prefix
 from virtualization.models import Cluster, VirtualMachine, VMInterface
 
-from netbox_monitor import sshprobe
-from netbox_monitor.inventory import summary as ssh_summary
-from netbox_monitor.models import SnmpCredential, SshCredential, TagJob
+from netbox_monitor import inventory, scanhost, sshprobe
+from netbox_monitor.mapping import Resolver
+from netbox_monitor.models import ScanCandidate, SnmpCredential, SshCredential
 from netbox_monitor.probe import HAS_SNMP, icmp_ping, snmp_system, tcp_rtt
+from netbox_monitor.snmpinv import snmp_inventory, sync_interfaces
 
 DOCKER_URL = os.environ.get("MON_DOCKER_URL", "http://docker-proxy:2375")
 TAG_DISCOVER, TAG_DISCOVERED = "discover", "discovered"
 MAX_HOSTS = 4096          # prefix lớn hơn bị bỏ qua (Docker /16 -> dùng nguồn Docker)
 TCP_SCAN_MAX = 256        # prefix lớn hơn /24 chỉ ping, không quét cổng (tránh quá lâu)
-WINDOWS_PORTS = {135, 445, 3389}
-
-# đoán platform: (regex trên sysDescr / dấu hiệu, từ khoá tìm trong tên/slug Platform của NetBox)
-PLATFORM_HINTS = [
-    (re.compile(r"windows", re.I), ("windows",)),
-    (re.compile(r"ubuntu", re.I), ("ubuntu",)),
-    (re.compile(r"debian", re.I), ("debian",)),
-    (re.compile(r"routeros|mikrotik", re.I), ("routeros", "router")),
-    (re.compile(r"cisco|ios", re.I), ("cisco", "ios")),
-    (re.compile(r"alpine", re.I), ("alpine",)),
-]
-# chỉ biết "Linux" chung chung (sysDescr Linux / cổng SSH) -> chỉ nhận Platform có slug đúng "linux", không đoán bừa
+UPDATE_MAX = 200          # số máy đã có được cập nhật tối đa mỗi lần chạy
 
 
 def ssh_banner(ip, port=22, timeout=2):
@@ -123,42 +108,56 @@ async def snmp_many(jobs):
 
 class NetworkDiscovery(Script):
     class Meta:
-        name = "Discovery: quét mạng & đồng bộ vào NetBox"
-        description = ("Quét prefix trong IPAM (ping / TCP / SNMP / DNS) và container Docker, tạo IP, Device/VM còn "
-                       "thiếu (bỏ Commit để xem trước)")
-        commit_default = False
+        name = "Scan: tìm máy mới & cập nhật thông tin máy"
+        description = ("Quét prefix / máy chọn: máy đã có trong NetBox được cập nhật (SSH / SNMP), máy mới đưa vào "
+                       "trang duyệt (Ours / Unknown), máy bên ngoài bị bỏ qua")
+        commit_default = True
         scheduling_enabled = True
-        job_timeout = 1200
+        job_timeout = 1800
+        fieldsets = (
+            ("Scope", ("prefixes", "devices", "virtual_machines")),
+            ("What to do", ("find_new", "update_known", "sync_docker")),
+            ("How to probe", ("ports", "ssh_credentials")),
+            ("Suggestions for new hosts (can be changed when approving)", ("new_kind", "vm_cluster", "site")),
+            ("Docker", ("docker_cluster", "mark_missing", "enable_monitoring")),
+        )
 
     prefixes = MultiObjectVar(model=Prefix, required=False, label="Prefixes",
-                              description='Bỏ trống = các prefix Active gắn tag "discover"')
+                              description='Bỏ trống (và không chọn máy) = các prefix Active gắn tag "discover"')
+    devices = MultiObjectVar(model=Device, required=False, label="Devices",
+                             description="Cập nhật thông tin các máy này (không cần nằm trong prefix đã chọn)")
+    virtual_machines = MultiObjectVar(model=VirtualMachine, required=False, label="Virtual machines")
+    find_new = BooleanVar(default=True, label="Find new hosts",
+                          description="IP mới -> trang duyệt (không tự tạo máy)")
+    update_known = BooleanVar(default=True, label="Update hosts already in NetBox",
+                              description="SSH: OS, CPU/RAM/disk, interface, MAC, IP · SNMP: interface, tốc độ, serial. "
+                                          "Chỉ thêm / điền chỗ trống, không xoá gì")
+    sync_docker = BooleanVar(default=True, label="Sync Docker containers")
     ports = StringVar(required=False, default="22", label="TCP ports to probe",
                       description="Mặc định chỉ SSH (22). Thêm cổng khác nếu cần, vd. 22,80,443,3389")
     ssh_credentials = MultiObjectVar(model=SshCredential, required=False, label="SSH credentials",
-                                     description="Thử đăng nhập SSH (cổng của credential) để lấy hostname / OS / "
-                                                 "CPU / RAM / interface. Host key mới được ghi nhớ (TOFU)")
-    create_hosts = BooleanVar(default=True, label="Create Device/VM for new IPs")
+                                     description="Máy lạ chỉ được thử credential dạng KEY; credential mật khẩu chỉ dùng "
+                                                 "cho máy đã có / IP Range \"managed\". Máy đã có còn dùng credential "
+                                                 "của tag job / hồ sơ của nó")
     new_kind = StringVar(required=False, default="auto", label="New host type",
                          description="auto (theo máy đã có cùng prefix) / device / vm")
     vm_cluster = ObjectVar(model=Cluster, required=False, label="Cluster for new VMs",
                            description="Khi tạo dạng VM mà không suy ra được cluster")
-    site = ObjectVar(model=Site, required=False, label="Default site",
-                     description="Khi prefix không gắn site")
-    enable_monitoring = BooleanVar(default=False, label='Tag new hosts "monitor" (start monitoring)')
-    sync_docker = BooleanVar(default=True, label="Sync Docker containers")
+    site = ObjectVar(model=Site, required=False, label="Default site", description="Khi prefix không gắn site")
     docker_cluster = ObjectVar(model=Cluster, required=False, label="Docker cluster",
                                description="Bỏ trống = cluster có loại chứa chữ Docker")
     mark_missing = BooleanVar(default=True, label="Removed containers -> VM Offline")
+    enable_monitoring = BooleanVar(default=False, label='Tag new containers "monitor"')
 
     # -------------------------------------------------------------------
     def run(self, data, commit):
         self.data = data
         self.now = timezone.now()
+        self.stats = Counter()
         self.tag_discovered, _ = Tag.objects.get_or_create(
             slug=TAG_DISCOVERED, defaults={"name": TAG_DISCOVERED, "color": "2196f3",
-                                           "description": "Tạo tự động bởi script Discovery: quét mạng"})
+                                           "description": "Tạo tự động bởi Scan"})
         self.tag_monitor = Tag.objects.filter(slug="monitor").first()
-        self.stats = Counter()
         self.ports = sorted({int(p) for p in re.split(r"[,; ]+", data.get("ports") or "") if p.isdigit()
                              and 0 < int(p) < 65536})
         bad = intercepted_ports(self.ports)
@@ -166,30 +165,53 @@ class NetworkDiscovery(Script):
             self.log_warning(f"Cổng {bad} \"mở\" cả trên địa chỉ không tồn tại ({', '.join(CANARIES)}): có proxy / "
                              "antivirus / NAT chặn bắt kết nối trên đường đi -> bỏ các cổng này khi dò")
             self.ports = [p for p in self.ports if p not in bad]
-        prefixes = list(data.get("prefixes") or Prefix.objects.filter(tags__slug=TAG_DISCOVER, status="active"))
-        if not prefixes and not data.get("sync_docker"):
-            self.log_failure('Chưa chọn prefix nào và chưa có prefix Active gắn tag "discover"')
-            return 'Status: NOTHING TO SCAN · chưa có prefix (chọn prefix hoặc gắn tag "discover") và đã tắt đồng bộ Docker'
-        if not prefixes:
-            self.log_info('Không quét mạng: chưa chọn prefix và chưa có prefix gắn tag "discover"')
+        self.creds = list(data.get("ssh_credentials") or [])
+        self.snmp_specs = [c.as_spec() for c in SnmpCredential.objects.order_by("name")]
+        self.marks = scanhost.RangeMarks()
+        external = ScanCandidate.objects.filter(status="external")
+        self.external_ips = set(external.values_list("address", flat=True))
+        self.external_keys = set(external.exclude(host_key="").values_list("host_key", flat=True))
+        self.known_keys = sshprobe.known_keys()
+        self.managed = {}                      # (model, pk) -> (obj, ip đã thấy sống, snmp spec đã trả lời)
+
+        chosen = list(data.get("devices") or []) + list(data.get("virtual_machines") or [])
+        prefixes = list(data.get("prefixes") or [])
+        if not prefixes and not chosen:
+            prefixes = list(Prefix.objects.filter(tags__slug=TAG_DISCOVER, status="active"))
+        if not prefixes and not chosen and not data.get("sync_docker"):
+            self.log_failure('Chưa chọn prefix / máy nào và chưa có prefix Active gắn tag "discover"')
+            return 'Status: NOTHING TO SCAN · chọn prefix hoặc máy (hoặc gắn tag "discover" cho prefix)'
+
         for prefix in prefixes:
             self.scan_prefix(prefix)
+        for obj in chosen:
+            self.managed.setdefault((obj._meta.model_name, obj.pk), (obj, None, None))
+        if data.get("update_known"):
+            self.update_hosts(list(self.managed.values()))
         if data.get("sync_docker"):
             self.sync_containers()
+
         s = self.stats
+        pend = scanhost.candidate_counts()
         return "\n".join([
             "Mode: " + ("COMMIT (đã ghi vào NetBox)" if commit else "PREVIEW (chưa ghi, chọn Commit để áp dụng)"),
-            f"Prefixes: {len(prefixes)} · scanned {s['scanned']} IP · alive {s['alive']}",
-            f"SSH login OK: {s['ssh_ok']}" + ("" if data.get("ssh_credentials") else " (chưa chọn SSH credential)"),
-            f"Known (đã có trong NetBox): {s['known']}",
-            f"New: {s['ip_new']} IP · {s['dev_new']} Device · {s['vm_new']} VM",
+            f"Scope: {len(prefixes)} prefix · {len(chosen)} máy chọn · scanned {s['scanned']} IP · alive {s['alive']}",
+            f"Managed (đã có trong NetBox): {s['managed']} thấy trong prefix"
+            + (f" · cập nhật {s['updated']} máy, {s['changes']} thay đổi, {s['upd_fail']} lỗi"
+               if data.get("update_known") else " · không cập nhật (đã tắt)"),
+            f"New -> review list: {s['ours']} Ours · {s['unknown']} Unknown"
+            + ("" if data.get("find_new") else " (đã tắt Find new hosts)"),
+            f"Skipped: {s['external']} External · {s['in_ipam']} trong IPAM chưa gắn máy",
             f"In IPAM but no response: {s['ip_silent']}",
+            f"Waiting for review (tổng): {pend['ours']} Ours · {pend['unknown']} Unknown",
             f"Docker: {s['ct_known']} running · {s['ct_stopped']} stopped · {s['ct_new']} new · "
-            f"{s['ct_missing']} removed -> offline"
-            if data.get("sync_docker") else "Docker: skipped",
+            f"{s['ct_missing']} removed -> offline" if data.get("sync_docker") else "Docker: skipped",
         ])
 
-    # ------------------------------------------------------------------- quét mạng
+    def _mlog(self, level, msg, obj=None):
+        getattr(self, f"log_{level}")(msg, obj)
+
+    # ------------------------------------------------------------------- quét prefix
     def scan_prefix(self, prefix):
         net = prefix.prefix
         if net.version != 4:
@@ -202,9 +224,8 @@ class NetworkDiscovery(Script):
             return
         ports = self.ports if len(hosts) <= TCP_SCAN_MAX else []
         self.log_info(f"Quét {net} ({len(hosts)} địa chỉ{', chỉ ping' if not ports else ''})", prefix)
-        known = {}
-        for ip in IPAddress.objects.filter(address__net_host_contained=str(net)).prefetch_related("assigned_object"):
-            known[str(ip.address.ip)] = ip
+        known = {str(ip.address.ip): ip for ip in
+                 IPAddress.objects.filter(address__net_host_contained=str(net)).prefetch_related("assigned_object")}
         results = sweep(hosts, ports)
         # cổng mở trên quá nửa số địa chỉ của prefix -> cũng coi là bị chặn bắt (không phải máy thật)
         if len(hosts) >= 16:
@@ -220,30 +241,35 @@ class NetworkDiscovery(Script):
         alive = [r for r in results if r["alive"]]
         self.stats["alive"] += len(alive)
 
-        # SNMP cho IP sống (thử mọi credential, credential "Lab v2c" trước)
-        specs = [c.as_spec() for c in SnmpCredential.objects.order_by("name")]
-        if HAS_SNMP and specs and alive:
-            for r, (info, spec) in zip(alive, asyncio.run(snmp_many([(r["ip"], specs) for r in alive]))):
-                r["snmp"], r["cred"] = info, spec
-        self.probe_ssh(alive)
-        kind, cluster = self.kind_for_prefix(prefix)
-
+        fresh = []
         for r in alive:
             ip = known.get(r["ip"])
             if ip is not None and ip.assigned_object is not None:
-                self.stats["known"] += 1
                 host = getattr(ip.assigned_object, "parent_object", None) or ip.assigned_object
-                self.log_success(f"[OK] {r['ip']} · đã có trong NetBox: {host} · {self.describe(r)}", host)
+                self.stats["managed"] += 1
+                self.managed.setdefault((host._meta.model_name, host.pk), (host, r["ip"], None))
+                self.log_success(f"[MANAGED] {r['ip']} · {host} · {scanhost.describe(r)}", host)
                 continue
-            if ip is None:
-                ip = self.create_ip(r, prefix)
-            if not self.data.get("create_hosts"):
+            if ip is not None:
+                # IP đã khai trong IPAM nhưng cố ý chưa gắn máy (vd. gateway NAT): không đưa vào hàng chờ
+                self.stats["in_ipam"] += 1
+                self.log_info(f"{r['ip']} đang sống, đã có trong IPAM nhưng chưa gắn máy: {scanhost.describe(r)}", ip)
                 continue
-            if ip.assigned_object is None and ip.pk and r["ip"] in known:
-                # IP đã khai trong IPAM nhưng cố ý chưa gắn máy (vd. gateway NAT): không tự tạo máy
-                self.log_info(f"{r['ip']} đang sống, đã có trong IPAM nhưng chưa gắn máy: {self.describe(r)}", ip)
+            mark, rng = self.marks.mark(r["ip"])
+            if mark == scanhost.TAG_EXTERNAL or r["ip"] in self.external_ips:
+                self.stats["external"] += 1
+                why = f'IP Range "{rng}" gắn tag external' if rng else "đã đánh dấu External"
+                self.log_info(f"[EXTERNAL] {r['ip']} · {why} -> bỏ qua")
                 continue
-            self.create_host(r, ip, prefix, kind, cluster)
+            r["range"] = rng
+            fresh.append(r)
+
+        if fresh and not self.data.get("find_new"):
+            self.log_info(f"{net}: {len(fresh)} IP mới chưa có trong NetBox (Find new hosts đang tắt -> không xét)",
+                          prefix)
+            fresh = []
+        if fresh:
+            self.probe_new(fresh, prefix)
 
         alive_ips = {r["ip"] for r in alive}
         silent = 0
@@ -253,209 +279,181 @@ class NetworkDiscovery(Script):
                 self.stats["ip_silent"] += 1
                 self.log_warning(f"[NO RESPONSE] {addr} có trong IPAM ({ip.assigned_object or 'chưa gắn'}) nhưng không "
                                  "trả lời ping / cổng TCP (máy tắt hoặc firewall chặn)", ip)
-        new_ips = sum(1 for r in alive if r["ip"] not in known)
-        self.log_info(f"Kết quả {net}: {len(hosts)} địa chỉ · {len(alive)} alive · {len(alive) - new_ips} đã có "
-                      f"trong IPAM · {new_ips} mới · {silent} trong IPAM không trả lời", prefix)
+        self.log_info(f"Kết quả {net}: {len(hosts)} địa chỉ · {len(alive)} alive · {len(fresh)} mới · "
+                      f"{silent} trong IPAM không trả lời", prefix)
 
-    def probe_ssh(self, alive):
-        """Banner SSH cho mọi máy mở cổng SSH; đăng nhập (chỉ đọc) bằng SSH credential đã chọn để lấy thông tin máy."""
-        creds = list(self.data.get("ssh_credentials") or [])
-        targets = [r for r in alive if 22 in r["ports"] or any(c.port in r["ports"] for c in creds)]
-        if not targets:
-            return
+    def probe_new(self, fresh, prefix):
+        """IP mới: host key (nhận ra máy External đã đổi IP) -> SNMP / SSH với credential được phép -> phân loại."""
+        ssh_open = [r for r in fresh if 22 in r["ports"]]
         with ThreadPoolExecutor(max_workers=32) as pool:
-            for r, banner in zip(targets, pool.map(lambda r: ssh_banner(r["ip"]) if 22 in r["ports"] else "",
-                                                     targets)):
-                r["ssh_banner"] = banner
-        if not creds:
+            for r, (banner, hk) in zip(ssh_open, pool.map(
+                    lambda r: (ssh_banner(r["ip"]), sshprobe.host_key(r["ip"])), ssh_open)):
+                r["ssh_banner"], r["host_key"] = banner, (hk or {}).get("fingerprint", "")
+        keep = []
+        for r in fresh:
+            if r.get("host_key") and r["host_key"] in self.external_keys:
+                self.stats["external"] += 1
+                self.log_info(f"[EXTERNAL] {r['ip']} · SSH host key {r['host_key']} trùng máy đã đánh dấu External "
+                              "(máy đổi IP) -> bỏ qua")
+                continue
+            keep.append(r)
+        fresh = keep
+        if not fresh:
+            return
+
+        # SNMP: máy lạ chỉ thử v3 có xác thực; v2c (community gửi dạng rõ) chỉ cho IP Range "managed"
+        if HAS_SNMP and self.snmp_specs:
+            jobs = [(r["ip"], [s for s in self.snmp_specs if r["range"] or scanhost.secret_safe_snmp(s)])
+                    for r in fresh]
+            for r, (info, spec) in zip(fresh, asyncio.run(snmp_many(jobs))):
+                r["snmp"], r["snmp_spec"] = info, spec
+        self.login_new(fresh)
+
+        kind, cluster = scanhost.kind_for_prefix(prefix, self.data.get("new_kind"), self.data.get("vm_cluster"))
+        site = prefix.scope if isinstance(prefix.scope, Site) else self.data.get("site")
+        for r in fresh:
+            if r.get("ssh"):
+                cat, reason = "ours", f"Đăng nhập SSH được bằng credential \"{r['ssh_cred_name']}\""
+            elif r.get("snmp") and scanhost.secret_safe_snmp(r["snmp_spec"]):
+                cat, reason = "ours", f"Trả lời SNMP v3 bằng credential \"{r['snmp_spec'].get('name')}\""
+            elif r["range"]:
+                cat, reason = "ours", f"Nằm trong IP Range \"{r['range']}\" (tag managed)"
+            else:
+                cat, reason = "unknown", "Có trả lời nhưng không đăng nhập được bằng credential của mình"
+            self.stats[cat] += 1
+            info = {"dns": r.get("dns", ""), "ping": r["ping"], "rtt": r.get("rtt"), "ports": r["ports"],
+                    "ssh_banner": r.get("ssh_banner", ""), "ssh": scanhost.slim_ssh(r.get("ssh")),
+                    "ssh_cred": r.get("ssh_cred"),
+                    "snmp": {k: v for k, v in (r.get("snmp") or {}).items() if k in ("sysName", "sysDescr")} or None}
+            cand, created = ScanCandidate.objects.update_or_create(address=r["ip"], defaults=dict(
+                prefix=prefix, category=cat, reason=reason[:300], status="pending",
+                name=scanhost.host_name(dict(info, ip=r["ip"])), kind=kind, cluster=cluster, site=site, info=info,
+                host_key=r.get("host_key", ""), last_seen=self.now))
+            label = "OURS" if cat == "ours" else "UNKNOWN"
+            self.log_info(f"[{label}] {r['ip']} · {reason} · {scanhost.describe(dict(info, ip=r['ip']))} -> "
+                          f"{'thêm vào' if created else 'cập nhật'} trang duyệt")
+
+    def login_new(self, fresh):
+        """Đăng nhập SSH (chỉ đọc) máy mới: credential KEY cho mọi máy, credential mật khẩu chỉ trong IP Range managed."""
+        if not self.creds:
             return
         if not sshprobe.HAS_SSH:
             self.log_warning("Thiếu thư viện paramiko trong image: bỏ qua đăng nhập SSH")
             return
-        known = sshprobe.known_keys()
-        specs = [(c, c.as_spec()) for c in creds]
+        specs = [(c, c.as_spec()) for c in self.creds]
+        skipped_pw = 0
 
         def login(r):
             last = None
             for cred, spec in specs:
-                if cred.port not in r["ports"]:
+                if cred.port not in r["ports"] or not (r["range"] or scanhost.secret_safe_ssh(cred)):
                     continue
-                res = sshprobe.poll(r["ip"], spec, known)
+                res = sshprobe.poll(r["ip"], spec, self.known_keys.get((r["ip"], cred.port)))
                 last = (cred, res)
                 if res["data"] is not None or res["mismatch"]:
-                    break                            # thành công, hoặc host key sai: dừng, không thử tiếp
+                    break
             return last
 
+        for r in fresh:
+            if not r["range"] and any(c.port in r["ports"] and not scanhost.secret_safe_ssh(c) for c in self.creds):
+                skipped_pw += 1
         with ThreadPoolExecutor(max_workers=16) as pool:
-            for r, last in zip(targets, pool.map(login, targets)):
+            for r, last in zip(fresh, pool.map(login, fresh)):
                 if last is None:
                     continue
                 cred, res = last
-                state = sshprobe.remember(r["ip"], cred.port, res, self.now)
                 if res["mismatch"]:
+                    sshprobe.remember(r["ip"], cred.port, res, self.now)
                     self.log_failure(f"[SECURITY] {r['ip']}:{cred.port} host key KHÔNG khớp khoá đã lưu "
                                      f"({res['mismatch']}) - có thể bị giả mạo / máy cài lại. Không đăng nhập")
                 elif res["data"] is not None:
-                    r["ssh"], r["ssh_cred"] = res["data"], cred
-                    self.stats["ssh_ok"] += 1
-                    if state == "new":
+                    # chỉ ghi nhớ host key (TOFU) khi đăng nhập được = máy của mình
+                    if sshprobe.remember(r["ip"], cred.port, res, self.now) == "new":
                         self.log_info(f"{r['ip']}:{cred.port} ghi nhớ host key {res['hostkey']['fingerprint']} (TOFU)")
-                else:
-                    self.log_info(f"{r['ip']}: SSH mở nhưng đăng nhập không được ({res['error']})")
+                    r["ssh"], r["ssh_cred"], r["ssh_cred_name"] = res["data"], cred.pk, cred.name
+                    self.stats["ssh_ok"] += 1
+        if skipped_pw:
+            self.log_info(f"{skipped_pw} máy mới ngoài IP Range \"managed\": không thử credential mật khẩu "
+                          "(tránh gửi mật khẩu cho máy không rõ chủ) - dùng credential dạng key, hoặc gắn tag "
+                          "managed cho IP Range của mình")
 
-    def kind_for_prefix(self, prefix):
-        """auto: prefix có nhiều VM hơn Device (bỏ adapter ảo phía host, vd. VMnet8) -> VM trong cluster của chúng."""
-        choice = (self.data.get("new_kind") or "auto").lower()
-        vm_cluster = self.data.get("vm_cluster")
-        if choice == "device":
-            return "device", None
-        if choice == "vm":
-            return "vm", vm_cluster
-        vms, devs, hypervisors = Counter(), 0, set()
-        for ip in IPAddress.objects.filter(address__net_host_contained=str(prefix.prefix)):
-            o = ip.assigned_object
-            if isinstance(o, VMInterface) and o.virtual_machine.cluster_id:
-                vms[o.virtual_machine.cluster] += 1
-            elif isinstance(o, Interface) and o.type == "virtual":
-                hypervisors.add(o.device_id)        # adapter ảo phía host (VMnet1/8...) -> mạng của hypervisor
-            elif isinstance(o, Interface):
-                devs += 1
-        if vms and sum(vms.values()) >= devs:
-            return "vm", vms.most_common(1)[0][0]
-        if hypervisors and not devs:
-            # mạng chỉ có adapter ảo của host: máy mới là VM, thuộc cluster của các VM đang chạy trên host đó
-            hosted = Counter(vm.cluster for vm in VirtualMachine.objects.filter(device_id__in=hypervisors,
-                                                                                 cluster__isnull=False))
-            if hosted:
-                return "vm", hosted.most_common(1)[0][0]
-            if self.data.get("vm_cluster"):
-                return "vm", self.data["vm_cluster"]
-        return "device", None
-
-    @staticmethod
-    def describe(r):
-        bits = []
-        if r.get("dns"):
-            bits.append(f"DNS {r['dns']}")
-        if r.get("snmp"):
-            bits.append(f"SNMP {r['snmp'].get('sysName', '?')} ({(r['snmp'].get('sysDescr') or '')[:60]})")
-        if r.get("ssh"):
-            bits.append(f"SSH {ssh_summary(r['ssh'])}")
-        elif r.get("ssh_banner"):
-            bits.append(r["ssh_banner"][:60])
-        if r["ports"]:
-            bits.append(f"ports {', '.join(map(str, r['ports']))}")
-        if r["ping"]:
-            bits.append(f"ping {r['rtt']:.1f} ms" if r["rtt"] is not None else "ping")
-        return " · ".join(bits) or "alive"
-
-    def create_ip(self, r, prefix):
-        dns = r.get("dns") or ""
-        ip = IPAddress(address=f"{r['ip']}/{prefix.prefix.prefixlen}", vrf=prefix.vrf, status="active",
-                       dns_name=dns[:255] if re.match(r"^[\w.-]+$", dns) else "",
-                       description=f"Discovered {self.now:%Y-%m-%d} · {self.describe(r)}"[:200])
-        ip.full_clean()
-        ip.save()
-        ip.tags.add(self.tag_discovered)
-        self.stats["ip_new"] += 1
-        self.log_success(f"IP mới {ip.address}: {self.describe(r)}", ip)
-        return ip
-
-    def guess_platform(self, r):
-        inv = (r.get("ssh") or {}).get("inventory") or {}
-        text = (r.get("snmp") or {}).get("sysDescr") or " ".join(
-            filter(None, [inv.get("os_id"), inv.get("os_name")])) or r.get("ssh_banner", "")
-        if not text and WINDOWS_PORTS & set(r["ports"]):
-            text = "windows"
-        for rx, keys in PLATFORM_HINTS:
-            if rx.search(text):
-                for k in keys:
-                    p = Platform.objects.filter(slug__icontains=k).first() or Platform.objects.filter(
-                        name__icontains=k).first()
-                    if p:
-                        return p
-                return None
-        if re.search(r"linux", text, re.I) or (not text and 22 in r["ports"]):
-            return Platform.objects.filter(slug="linux").first()
-        return None
-
-    def host_name(self, r):
-        ssh_host = ((r.get("ssh") or {}).get("inventory") or {}).get("hostname", "")
-        name = ((r.get("snmp") or {}).get("sysName") or ssh_host.split(".")[0] or r.get("dns", "").split(".")[0]
-                or f"host-{r['ip'].replace('.', '-')}")
-        return re.sub(r"[^\w.\-]", "-", name)[:64]
-
-    def ssh_job(self, r):
-        """Tag job Monitor đang bật dùng đúng SSH credential vừa đăng nhập được (vd. tag monitor-ssh)."""
-        if not r.get("ssh_cred"):
-            return None
-        return TagJob.objects.filter(job_type="monitor", enabled=True, method="ssh",
-                                     ssh_credential=r["ssh_cred"]).select_related("tag").first()
-
-    def mon_fields(self, r):
-        if r.get("ssh"):
-            # có tag job SSH -> để tag job quyết định (gỡ tag là đổi cách giám sát); không có -> ghi đè trên máy
-            return {} if self.ssh_job(r) else {"mon_method": "ssh"}
-        if r.get("snmp"):
-            return {"mon_method": "snmp"}
-        if r["ports"]:
-            return {"mon_method": "tcp", "mon_ports": ",".join(map(str, r["ports"]))}
-        return {"mon_method": "icmp"}
-
-    def create_host(self, r, ip, prefix, kind, cluster):
-        name = self.host_name(r)
-        twin = Device.objects.filter(name__iexact=name).first() or VirtualMachine.objects.filter(name__iexact=name).first()
-        if twin:
-            self.log_warning(f"{r['ip']}: tên '{name}' trùng {twin._meta.verbose_name} đã có, không tạo máy mới. "
-                             f"Nếu IP này thuộc máy đó, gắn IP vào interface của nó", twin)
+    # ------------------------------------------------------------------- cập nhật máy đã có
+    def update_hosts(self, entries):
+        if not entries:
             return
-        site = prefix.scope if isinstance(prefix.scope, Site) else (self.data.get("site") or Site.objects.first())
-        role, _ = DeviceRole.objects.get_or_create(slug="discovered", defaults={
-            "name": "Discovered (unclassified)", "color": "2196f3", "vm_role": True,
-            "description": "Máy do Discovery tạo, cần phân loại lại"})
-        platform = self.guess_platform(r)
-        common = dict(name=name, role=role, platform=platform, status="active",
-                      description=self.describe(r)[:200],
-                      comments=f"Tạo tự động bởi Discovery ngày {self.now:%Y-%m-%d %H:%M} từ prefix {prefix.prefix}.")
-        if kind == "vm":
-            cluster = cluster or self.data.get("vm_cluster")
-            if cluster is None:
-                self.log_warning(f"{r['ip']}: không biết cluster cho VM mới (chọn 'Cluster cho VM mới'), tạo Device",
-                                 ip)
-                kind = "device"
-        if kind == "vm":
-            obj = VirtualMachine(cluster=cluster, site=getattr(cluster, "_site", None) or site, **common)
-            obj.full_clean()
-            obj.save()
-            itf = VMInterface(virtual_machine=obj, name="eth0")
-            self.stats["vm_new"] += 1
-        else:
-            mfr, _ = Manufacturer.objects.get_or_create(slug="generic", defaults={"name": "Generic"})
-            dtype, _ = DeviceType.objects.get_or_create(slug="generic-discovered", defaults={
-                "manufacturer": mfr, "model": "Thiết bị phát hiện (chưa rõ model)", "u_height": 0})
-            obj = Device(device_type=dtype, site=site, **common)
-            obj.full_clean()
-            obj.save()
-            itf = Interface(device=obj, name="eth0", type="other")
-            self.stats["dev_new"] += 1
-        itf.full_clean()
-        itf.save()
-        ip.snapshot()
-        ip.assigned_object = itf
-        ip.save()
-        obj.snapshot()
-        obj.primary_ip4 = ip
-        obj.custom_field_data.update(self.mon_fields(r))
-        obj.save()
-        obj.tags.add(self.tag_discovered)
-        job = self.ssh_job(r)
-        if self.data.get("enable_monitoring") and job:
-            obj.tags.add(job.tag)
-        elif self.data.get("enable_monitoring") and self.tag_monitor:
-            obj.tags.add(self.tag_monitor)
-        self.log_success(f"Tạo {'VM' if kind == 'vm' else 'Device'} '{name}' ({r['ip']}"
-                         f"{', ' + str(platform) if platform else ''}{', cluster ' + str(cluster) if kind == 'vm' else ''})",
-                         obj)
+        if len(entries) > UPDATE_MAX:
+            self.log_warning(f"{len(entries)} máy cần cập nhật, chỉ làm {UPDATE_MAX} máy đầu (chạy lại cho phần còn lại)")
+            entries = entries[:UPDATE_MAX]
+        self.log_info(f"━━ Cập nhật {len(entries)} máy đã có trong NetBox ━━")
+        resolver = Resolver()
+        jobs = []
+        for obj, seen_ip, _ in entries:
+            cfg = resolver.resolve(obj)
+            address = cfg.address or seen_ip
+            if not address:
+                self.log_warning("[SKIPPED] Không có Primary IPv4 / Monitor address", obj)
+                self.stats["upd_fail"] += 1
+                continue
+            ssh_specs = ([(None, cfg.ssh)] if cfg.ssh else []) + [(c, c.as_spec()) for c in self.creds]
+            snmp_specs = ([cfg.snmp] if cfg.uses_snmp and cfg.snmp else []) + \
+                [s for s in self.snmp_specs if not (cfg.uses_snmp and cfg.snmp and s.get("name") == cfg.snmp.get("name"))]
+            jobs.append((obj, address, ssh_specs, snmp_specs if HAS_SNMP else []))
+
+        def collect(job):
+            obj, address, ssh_specs, snmp_specs = job
+            out = {"ssh": None, "ssh_err": "", "snmp": None, "snmp_name": ""}
+            for cred, spec in ssh_specs:
+                port = int(spec.get("port") or 22)
+                res = sshprobe.poll(address, spec, self.known_keys.get((address, port)))
+                if res["mismatch"]:
+                    out["ssh_err"] = f"host key KHÔNG khớp ({res['mismatch']}) - không đăng nhập"
+                    break
+                if res["data"] is not None:
+                    out["ssh"], out["ssh_res"], out["ssh_port"] = res["data"], res, port
+                    break
+                out["ssh_err"] = res["error"]
+            for spec in snmp_specs:
+                inv = asyncio.run(snmp_inventory(address, spec))
+                if inv is not None:
+                    out["snmp"], out["snmp_name"] = inv, spec.get("name", "")
+                    break
+            return out
+
+        with ThreadPoolExecutor(max_workers=10) as pool:
+            results = list(pool.map(collect, jobs))
+        for (obj, address, ssh_specs, snmp_specs), res in zip(jobs, results):
+            changes, src = [], []
+            try:
+                if res["ssh"]:
+                    sshprobe.remember(address, res["ssh_port"], res["ssh_res"], self.now)
+                    changes += inventory.apply(obj, res["ssh"], scanhost.FULL_INVENTORY, self._mlog)
+                    src.append(f"SSH {inventory.summary(res['ssh'])}")
+                if res["snmp"]:
+                    created, updated, matched = sync_interfaces(
+                        obj, res["snmp"]["ifaces"], {"create_interfaces": True, "update_speed": True}, self._mlog)
+                    changes += [f"+{created} interface"] * bool(created) + [f"{updated} tốc độ"] * bool(updated)
+                    if isinstance(obj, Device) and res["snmp"].get("serial") and not obj.serial:
+                        obj.refresh_from_db()
+                        obj.snapshot()
+                        obj.serial = res["snmp"]["serial"][:50]
+                        obj.save()
+                        changes.append(f"serial={obj.serial}")
+                    src.append(f"SNMP {res['snmp_name']} · {matched} interface khớp")
+            except Exception as exc:                 # một máy lỗi không làm hỏng cả lượt
+                self.stats["upd_fail"] += 1
+                self.log_failure(f"[FAILED] {address}: lỗi khi cập nhật NetBox: {exc}", obj)
+                continue
+            if not src:
+                self.stats["upd_fail"] += 1
+                why = res["ssh_err"] or ("chưa có SSH credential" if not ssh_specs else "")
+                self.log_warning(f"[NO DATA] {address}: không đọc được qua SSH"
+                                 f"{' (' + why + ')' if why else ''}"
+                                 f"{' hay SNMP' if snmp_specs else ' (không có SNMP credential)'}", obj)
+                continue
+            self.stats["updated"] += 1
+            self.stats["changes"] += len(changes)
+            self.log_success(f"[UPDATED] {address} · {' · '.join(src)} · "
+                             f"{len(changes)} thay đổi{': ' + '; '.join(map(str, changes[:8])) if changes else ''}", obj)
 
     # ------------------------------------------------------------------- Docker
     # ⚠️ Không đặt tên method trùng tên biến của script (vd sync_docker): method khai báo sau sẽ đè mất

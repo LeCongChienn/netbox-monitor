@@ -1153,3 +1153,43 @@ class InventoryDecision(models.Model):
 
     def __str__(self):
         return f'{self.get_decision_display()}: {self.summary[:60]}'
+
+
+class ScanCandidate(models.Model):
+    """Máy mới do Scan tìm thấy, CHỜ NGƯỜI DUYỆT trước khi tạo Device/VM (hoặc đã bị đánh dấu "bên ngoài").
+
+    category: ours = có bằng chứng là máy của mình (đăng nhập được bằng SSH key / SNMP v3 của mình, hoặc nằm trong
+              IP Range gắn tag "managed"); unknown = có trả lời nhưng không chứng minh được.
+    status:   pending = chờ duyệt; external = người dùng đã đánh dấu là hệ thống bên ngoài -> các lần Scan sau bỏ qua
+              (nhận ra theo IP hoặc SSH host key, kể cả khi máy đổi IP), không gửi credential tới máy đó.
+    Duyệt (Approve) -> tạo Device/VM rồi xoá bản ghi này (changelog của NetBox ghi lại việc tạo).
+    """
+    CATEGORIES = (('ours', 'Ours (new)'), ('unknown', 'Unknown'))
+    STATUSES = (('pending', 'Waiting for review'), ('external', 'External'))
+    KINDS = (('device', 'Device'), ('vm', 'Virtual machine'))
+
+    address = models.GenericIPAddressField('address', unique=True)
+    prefix = models.ForeignKey('ipam.Prefix', on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    category = models.CharField('category', max_length=10, choices=CATEGORIES, default='unknown')
+    reason = models.CharField('reason', max_length=300, blank=True)
+    status = models.CharField('status', max_length=10, choices=STATUSES, default='pending')
+    name = models.CharField('suggested name', max_length=64, blank=True)
+    kind = models.CharField('suggested type', max_length=6, choices=KINDS, default='device')
+    cluster = models.ForeignKey('virtualization.Cluster', on_delete=models.SET_NULL, null=True, blank=True,
+                                related_name='+')
+    site = models.ForeignKey('dcim.Site', on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    info = models.JSONField('scan data', default=dict, blank=True)
+    host_key = models.CharField('SSH host key', max_length=100, blank=True)
+    first_seen = models.DateTimeField('first seen', auto_now_add=True)
+    last_seen = models.DateTimeField('last seen', null=True, blank=True)
+    decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name='+')
+    decided = models.DateTimeField('decided', null=True, blank=True)
+
+    class Meta:
+        ordering = ('category', 'address')
+        verbose_name = 'scan candidate'
+        verbose_name_plural = 'scan candidates'
+
+    def __str__(self):
+        return f'{self.address} ({self.get_category_display()})'

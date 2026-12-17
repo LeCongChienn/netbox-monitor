@@ -59,7 +59,9 @@ groups = [
     # Giám sát cái gì: gắn tag vào Device/VM = chạy việc (Monitor / Inventory SSH / Maintenance)
     ('Hosts', (
         # Nút bấm chạy quét mạng / SNMP / Zabbix sync / health check (thay cho trang Script gốc)
-        _item('Scan & discovery', link='plugins:netbox_monitor:scan', permissions=['extras.view_script']),
+        _item('Scan & discovery', link='plugins:netbox_monitor:scan', permissions=['extras.view_script'], buttons=[
+            _button('Review new hosts', 'mdi mdi-account-check-outline', link='plugins:netbox_monitor:scan_review',
+                    permissions=['netbox_monitor.view_scancandidate'])]),
         _item('Monitoring coverage', link='plugins:netbox_monitor:coverage', permissions=['dcim.view_device'],
               buttons=[_button('Discovered devices', 'mdi mdi-radar', '/dcim/devices/?tag=discovered',
                                permissions=['dcim.view_device'])]),

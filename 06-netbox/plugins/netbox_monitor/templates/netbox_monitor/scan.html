@@ -11,6 +11,10 @@
 
 {% block control-buttons %}
   {% if running %}{% include 'netbox_monitor/inc/autorefresh.html' with seconds=10 %}{% endif %}
+  {% if pending is not None %}
+    <a href="{% url 'plugins:netbox_monitor:scan_review' %}" class="btn {% if pending.ours or pending.unknown %}btn-primary{% else %}btn-outline-secondary{% endif %}"><i class="mdi mdi-account-check-outline"></i> Review new hosts
+      {% if pending.ours or pending.unknown %}<span class="badge bg-white text-primary ms-1">{{ pending.ours|add:pending.unknown }}</span>{% endif %}</a>
+  {% endif %}
   <a href="{% url 'plugins:netbox_monitor:coverage' %}" class="btn btn-outline-secondary"><i class="mdi mdi-shield-check-outline"></i> Monitoring coverage</a>
 {% endblock %}
 
@@ -93,7 +97,8 @@
       <div class="card-body small">
         <ul class="mb-0">
           <li><strong>Health check</strong> — mỗi phút, tự động (giám sát ping / cổng / SNMP / SSH / Docker).</li>
-          <li><strong>Network scan, Hardware sync, Zabbix sync</strong> — chỉ chạy khi bấm <em>Start scan</em>, hoặc đặt lịch bằng ô <em>Recurs every</em> trong form.</li>
+          <li><strong>Scan, Zabbix sync</strong> — chỉ chạy khi bấm <em>Start scan</em>, hoặc đặt lịch bằng ô <em>Recurs every</em> trong form.</li>
+          <li><strong>Máy mới</strong> do Scan tìm thấy không tự tạo: duyệt ở <a href="{% url 'plugins:netbox_monitor:scan_review' %}">Review new hosts</a>.</li>
           <li><strong>Inventory sync</strong> (vCenter / Proxmox / BMC) — nút riêng ở <a href="{% url 'plugins:netbox_monitor:inventory_overview' %}">Inventory sync</a>.</li>
         </ul>
       </div>

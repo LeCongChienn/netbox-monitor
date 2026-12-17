@@ -248,6 +248,28 @@ def parse(text, disk_exclude=None):
     return d
 
 
+def host_key(address, port=22, timeout=5):
+    """Chỉ lấy host key (trao đổi khoá, KHÔNG xác thực, không gửi gì bí mật) -> nhận diện máy kể cả khi đổi IP.
+    Trả về {'key_type', 'public_key', 'fingerprint'} hoặc None."""
+    if not HAS_SSH:
+        return None
+    sock = transport = None
+    try:
+        sock = socket.create_connection((address, port), timeout=timeout)
+        transport = paramiko.Transport(sock)
+        transport.banner_timeout = timeout
+        transport.start_client(timeout=timeout)
+        key = transport.get_remote_server_key()
+        return {'key_type': key.get_name(), 'public_key': key.get_base64(), 'fingerprint': fingerprint(key)}
+    except Exception:
+        return None
+    finally:
+        if transport is not None:
+            transport.close()
+        elif sock is not None:
+            sock.close()
+
+
 def poll(address, spec, known=None, disk_exclude=None):
     """run() + parse(): {'data': dict | None, 'error', 'hostkey', 'mismatch'}."""
     r = run(address, spec, known)

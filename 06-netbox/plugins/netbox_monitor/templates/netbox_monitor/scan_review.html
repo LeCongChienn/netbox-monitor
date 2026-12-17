@@ -1,0 +1,107 @@
+{% extends 'generic/_base.html' %}
+{% load helpers %}
+{# Duyệt máy mới do Scan tìm thấy (scan_views.ScanReviewView): Ours tick sẵn, Unknown không tick; External = đã loại #}
+
+{% block title %}Review new hosts{% endblock %}
+
+{% block subtitle %}
+  <div class="text-secondary">
+    Hosts found by <a href="{% url 'plugins:netbox_monitor:scan' %}">Scan</a> that are not in NetBox yet. Nothing is created until you approve.
+  </div>
+{% endblock %}
+
+{% block control-buttons %}
+  <a href="{% url 'plugins:netbox_monitor:scan' %}" class="btn btn-outline-secondary"><i class="mdi mdi-radar"></i> Scan</a>
+{% endblock %}
+
+{% block tabs %}
+  <ul class="nav nav-tabs">
+    <li class="nav-item"><a class="nav-link{% if show != 'external' %} active{% endif %}" href="?">
+      Waiting for review <span class="badge bg-green-lt">{{ counts.ours }} ours</span> <span class="badge bg-yellow-lt">{{ counts.unknown }} unknown</span></a></li>
+    <li class="nav-item"><a class="nav-link{% if show == 'external' %} active{% endif %}" href="?show=external">
+      External <span class="badge bg-secondary-lt">{{ external_count }}</span></a></li>
+  </ul>
+{% endblock %}
+
+{% block content %}
+<div class="alert alert-info small">
+  {% if show == 'external' %}
+    Các máy này bị coi là <strong>hệ thống bên ngoài</strong>: Scan bỏ qua (nhận ra theo IP và SSH host key, kể cả khi đổi IP), không đăng nhập, không gửi credential.
+    <strong>Unmark</strong> = xét lại ở lần Scan sau.
+  {% else %}
+    <strong>Ours</strong> = có bằng chứng là máy của mình (đăng nhập được bằng SSH key / SNMP v3 của mình, hoặc nằm trong IP Range gắn tag <code>managed</code>) — tick sẵn.
+    <strong>Unknown</strong> = có trả lời nhưng không chứng minh được — tự chọn <em>Approve</em> hoặc <em>Mark external</em>.
+    Chia một dải mạng dùng chung: tạo <a href="{% url 'ipam:iprange_list' %}">IP Range</a> và gắn tag <code>managed</code> / <code>external</code>.
+  {% endif %}
+</div>
+
+<form method="post">
+  {% csrf_token %}
+  <div class="card">
+    {% if can_decide and rows %}
+      <div class="card-header d-flex align-items-center flex-wrap gap-2">
+        {% if show == 'external' %}
+          <button type="submit" name="action" value="unmark" class="btn btn-outline-secondary ms-auto"><i class="mdi mdi-undo"></i> Unmark selected</button>
+        {% else %}
+          <div class="d-flex align-items-center flex-wrap gap-2">
+            <select name="kind" class="form-select form-select-sm w-auto" title="Create as">
+              <option value="">Type: as suggested</option>
+              <option value="device">Device</option>
+              <option value="vm">Virtual machine</option>
+            </select>
+            <select name="cluster" class="form-select form-select-sm w-auto" title="Cluster for VMs">
+              <option value="">Cluster: as suggested</option>
+              {% for c in clusters %}<option value="{{ c.pk }}">{{ c }}</option>{% endfor %}
+            </select>
+            <select name="site" class="form-select form-select-sm w-auto" title="Site">
+              <option value="">Site: as suggested</option>
+              {% for s in sites %}<option value="{{ s.pk }}">{{ s }}</option>{% endfor %}
+            </select>
+            <label class="form-check mb-0"><input class="form-check-input" type="checkbox" name="monitor" value="1">
+              <span class="form-check-label">Start monitoring</span></label>
+          </div>
+          <div class="ms-auto d-flex gap-2">
+            <button type="submit" name="action" value="approve" class="btn btn-green"><i class="mdi mdi-check-bold"></i> Approve selected</button>
+            <button type="submit" name="action" value="external" class="btn btn-outline-secondary" title="Scan bỏ qua các máy này từ nay"><i class="mdi mdi-cancel"></i> Mark external</button>
+            <button type="submit" name="action" value="dismiss" class="btn btn-outline-secondary" title="Bỏ khỏi danh sách, lần Scan sau xét lại"><i class="mdi mdi-close"></i> Dismiss</button>
+          </div>
+        {% endif %}
+      </div>
+    {% endif %}
+    {% if rows %}
+      <div class="table-responsive">
+        <table class="table table-hover card-table">
+          <thead><tr>
+            <th class="w-1">{% if can_decide %}<input type="checkbox" class="form-check-input" onclick="document.querySelectorAll('input[name=pk]').forEach(c => c.checked = this.checked)">{% endif %}</th>
+            <th>Address</th><th>Category</th><th>Why</th><th>Suggested name</th><th>Type</th><th>What we saw</th><th>Prefix</th>
+            <th>{% if show == 'external' %}Marked by{% else %}Last seen{% endif %}</th>
+          </tr></thead>
+          <tbody>
+            {% for c in rows %}
+              <tr>
+                <td>{% if can_decide %}<input type="checkbox" class="form-check-input" name="pk" value="{{ c.pk }}"{% if c.category == 'ours' and show != 'external' %} checked{% endif %}>{% endif %}</td>
+                <td class="text-nowrap font-monospace">{{ c.address }}</td>
+                <td>{% if c.category == 'ours' %}<span class="badge bg-green-lt">Ours</span>{% else %}<span class="badge bg-yellow-lt">Unknown</span>{% endif %}</td>
+                <td class="small">{{ c.reason|placeholder }}</td>
+                <td>{{ c.name|placeholder }}</td>
+                <td class="text-nowrap">{{ c.get_kind_display }}{% if c.kind == 'vm' %}<div class="small text-secondary">{{ c.cluster|placeholder }}</div>{% endif %}</td>
+                <td class="small text-secondary">{{ c.summary }}{% if c.host_key %}<div class="font-monospace">{{ c.host_key }}</div>{% endif %}</td>
+                <td class="text-nowrap">{{ c.prefix.prefix|placeholder }}</td>
+                <td class="text-nowrap small">
+                  {% if show == 'external' %}{{ c.decided_by|placeholder }}{% if c.decided %}<div class="text-secondary">{{ c.decided|timesince }} ago</div>{% endif %}
+                  {% else %}{% if c.last_seen %}{{ c.last_seen|timesince }} ago{% else %}—{% endif %}{% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="card-body text-center text-secondary py-5">
+        <i class="mdi mdi-check-all fs-1 text-success"></i>
+        <div>{% if show == 'external' %}No host is marked as external.{% else %}Nothing is waiting for review. Run a <a href="{% url 'plugins:netbox_monitor:scan' %}">Scan</a> to find new hosts.{% endif %}</div>
+      </div>
+    {% endif %}
+  </div>
+</form>
+{% endblock %}
