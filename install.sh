@@ -168,11 +168,14 @@ if [ "$ALL" = 1 ]; then
         info "token sync-bot đã có — giữ nguyên"
     else
         ( cd 10-collector && docker compose build -q )
-        # token admin tạm (hết hạn 1 giờ), xoá ngay sau bootstrap; không ghi ra đĩa, không in ra màn hình
+        # superuser TẠM "install-bootstrap" (mật khẩu unusable, không đăng nhập web được) + token hết hạn 1 giờ,
+        # xoá cả hai ngay sau bootstrap; token không ghi ra đĩa, không in ra màn hình.
+        # Không dùng admin thật: admin do người cài tự tạo ở trang khởi tạo lần đầu.
         mk='from datetime import timedelta
 from django.utils import timezone
 from users.models import Token, User
-su = User.objects.filter(is_superuser=True, is_active=True).order_by("pk").first()
+su, _ = User.objects.get_or_create(username="install-bootstrap", defaults={"is_superuser": True, "is_staff": True, "is_active": True})
+su.set_unusable_password(); su.save()
 t = Token(user=su, version=2, write_enabled=True, description="TEMP collector bootstrap", expires=timezone.now() + timedelta(hours=1))
 t.save()
 print("TOKEN=nbt_%s.%s" % (t.key, t.token))'
@@ -184,7 +187,7 @@ print("TOKEN=nbt_%s.%s" % (t.key, t.token))'
         rc=$?
         set -e
         unset ADMIN_TOKEN
-        ( cd 06-netbox && printf '%s\n' 'from users.models import Token; Token.objects.filter(description="TEMP collector bootstrap").delete()' \
+        ( cd 06-netbox && printf '%s\n' 'from users.models import Token, User; Token.objects.filter(description="TEMP collector bootstrap").delete(); User.objects.filter(username="install-bootstrap").delete()' \
               | docker compose exec -T netbox python manage.py nbshell >/dev/null 2>&1 ) || true
         [ "$rc" = 0 ] || die "bootstrap collector lỗi (rc=$rc)"
         chmod 600 10-collector/secrets/netbox_token
@@ -209,7 +212,8 @@ bash security/check.sh --update >/dev/null 2>&1 || true
 bash security/check.sh 2>&1 | grep -E '^\[(FAIL|WARN)\]|Kết quả' || true
 
 say "HOÀN TẤT"
-info "NetBox:   http://$IP:8888   (user: $(sed -n 's/^DJANGO_SUPERUSER_USERNAME=//p' 06-netbox/.env))"
-info "Mật khẩu: grep DJANGO_SUPERUSER_PASSWORD 06-netbox/.env   (đổi ngay sau khi đăng nhập)"
+info "NetBox:   http://$IP:8888"
+info "Lần đầu mở: trang Initial setup yêu cầu tự đặt tên đăng nhập + mật khẩu admin (không có mật khẩu mặc định)."
+info "            Làm ngay sau khi cài — trước đó ai vào được trang web cũng tạo được admin."
 [ "$ALL" = 1 ] && [ -d 07-zabbix ] && info "Zabbix:  http://$IP:8081   (Admin / zabbix mặc định của Zabbix — đổi ngay)"
 info "Sau mỗi lần sửa cấu hình: bash security/check.sh  rồi  bash security/check.sh --update"

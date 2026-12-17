@@ -23,9 +23,15 @@ for f in FILES:
         print(f'[OK] script {f} đã có')
 
 hc = Script.objects.filter(module__file_path='health_check.py', name='HealthCheck').first()
-su = User.objects.filter(is_superuser=True, is_active=True).order_by('pk').first()
-if hc is None or su is None:
-    print('[FAIL] không thấy script HealthCheck hoặc superuser')
+# Job định kỳ chạy dưới tài khoản hệ thống monitor-system (không đăng nhập được: mật khẩu unusable, không phải
+# superuser) -> cài mới không cần có sẵn admin; admin do người cài tự tạo ở trang khởi tạo lần đầu.
+su, created = User.objects.get_or_create(username='monitor-system', defaults={'is_active': True})
+if created:
+    su.set_unusable_password()
+    su.save()
+    print('[OK] tạo tài khoản hệ thống monitor-system (chỉ chạy job, không đăng nhập được)')
+if hc is None:
+    print('[FAIL] không thấy script HealthCheck')
 elif hc.jobs.filter(interval__isnull=False, status__in=['pending', 'scheduled', 'running']).exists():
     print('[OK] HealthCheck đã được hẹn chạy định kỳ')
 else:

@@ -25,7 +25,7 @@ bash install.sh --all           # + inventory collector
 ```
 Tuỳ chọn: `--ip <IP>` (mặc định tự dò), `--with-cron` (backup DB 02:15 hằng ngày), `--no-start`.
 
-Đăng nhập: user `admin`, mật khẩu xem bằng `grep DJANGO_SUPERUSER_PASSWORD 06-netbox/.env` → đổi ngay.
+Lần đầu mở `http://<IP>:8888` → trang **Initial setup**: tự đặt tên đăng nhập + mật khẩu admin (≥ 12 ký tự), rồi đăng nhập bằng tài khoản vừa tạo. Không có mật khẩu mặc định nào trong `.env` hay mã nguồn. Làm ngay sau khi cài: trước khi có admin, ai mở được trang web cũng tạo được admin.
 
 ## Sau khi cài
 | Việc | Ở đâu |

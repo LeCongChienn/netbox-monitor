@@ -1,0 +1,49 @@
+{% extends 'base/base.html' %}
+{# Trang khởi tạo lần đầu (firstrun.py): tạo tài khoản quản trị khi hệ thống chưa có admin nào #}
+{% load static %}
+
+{% block title %}Initial setup{% endblock %}
+
+{% block layout %}
+  <div class="page page-center">
+    <div class="container container-tight py-4">
+      <div class="text-center mb-4">
+        <img src="{% static 'logo_netbox_dark_teal.svg' %}" alt="NetBox" height="80" class="hide-theme-dark logo">
+        <img src="{% static 'logo_netbox_bright_teal.svg' %}" alt="NetBox" height="80" class="hide-theme-light logo">
+      </div>
+
+      <div class="card card-md">
+        <div class="card-body">
+          <h2 class="text-center mb-2">Initial setup</h2>
+          <p class="text-secondary text-center mb-4">
+            Hệ thống chưa có tài khoản quản trị. Đặt tên đăng nhập và mật khẩu cho admin;
+            tạo xong trang này tự đóng và bạn đăng nhập bằng tài khoản vừa tạo.
+          </p>
+
+          {% if form.non_field_errors %}
+            <div class="alert alert-danger" role="alert">{{ form.non_field_errors }}</div>
+          {% endif %}
+
+          <form method="post" autocomplete="off">
+            {% csrf_token %}
+            {% for field in form %}
+              <div class="mb-3">
+                <label for="{{ field.id_for_label }}" class="form-label">{{ field.label }}</label>
+                {{ field }}
+                {% for error in field.errors %}
+                  <div class="text-danger small mt-1">{{ error }}</div>
+                {% endfor %}
+                {% if field.name == 'password' %}
+                  <div class="form-text">{{ password_help|safe }}</div>
+                {% endif %}
+              </div>
+            {% endfor %}
+            <div class="form-footer">
+              <button type="submit" class="btn btn-primary w-100">Create administrator</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+{% endblock %}

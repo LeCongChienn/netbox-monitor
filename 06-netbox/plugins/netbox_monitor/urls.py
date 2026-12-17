@@ -3,8 +3,12 @@ from django.urls import include, path
 from utilities.urls import get_model_urls
 
 from . import invsync_views, scan_views, views  # noqa: F401  (đăng ký view bằng @register_model_view)
+from .firstrun import FirstRunSetupView
 
 urlpatterns = [
+    # Khởi tạo lần đầu: tạo tài khoản admin (chỉ mở khi chưa có admin, không cần đăng nhập)
+    path('setup/', FirstRunSetupView.as_view(), name='first_run_setup'),
+
     # Scan & discovery: nút chạy các script quét / đồng bộ
     path('scan/', scan_views.ScanView.as_view(), name='scan'),
     path('scan/<str:key>/', scan_views.ScanView.as_view(), name='scan_run'),

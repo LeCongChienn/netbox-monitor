@@ -13,12 +13,7 @@ if [ "${SKIP_INIT:-false}" != "true" ]; then
     python manage.py remove_stale_contenttypes --no-input
     python manage.py reindex --lazy
 
-    # Tạo tài khoản admin từ biến DJANGO_SUPERUSER_* (bỏ qua nếu đã có)
-    if [ -n "${DJANGO_SUPERUSER_USERNAME}" ]; then
-        echo "==> Tạo superuser ${DJANGO_SUPERUSER_USERNAME}"
-        python manage.py createsuperuser --no-input >/dev/null 2>&1 \
-            || echo "    (superuser đã tồn tại, bỏ qua)"
-    fi
+    # Không tạo sẵn tài khoản admin: lần đầu mở web sẽ vào trang khởi tạo (plugin netbox_monitor/firstrun.py)
 fi
 
 echo "==> Chạy: $*"

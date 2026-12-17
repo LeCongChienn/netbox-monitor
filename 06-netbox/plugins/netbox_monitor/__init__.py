@@ -13,6 +13,8 @@ class MonitorConfig(PluginConfig):
     version = '3.0.0'
     base_url = 'monitor'          # -> /plugins/monitor/
     min_version = '4.4.0'
+    # Chưa có tài khoản admin -> mọi trang chuyển tới /plugins/monitor/setup/ (firstrun.py)
+    middleware = ['netbox_monitor.firstrun.FirstRunMiddleware']
     default_settings = {
         'history_days': 7,        # lịch sử thô (mỗi phút)
         'trend_days': 90,         # tổng hợp theo giờ
