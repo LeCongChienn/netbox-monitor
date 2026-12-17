@@ -106,6 +106,74 @@ async def snmp_many(jobs):
     return await asyncio.gather(*(one(ip, specs) for ip, specs in jobs))
 
 
+class Target:
+    """Một phạm vi cần quét: Prefix trong IPAM, hoặc dải nhập tay (CIDR / a.b.c.d-e.f.g.h / một IP)."""
+
+    def __init__(self, label, first, last, plen=None, prefix=None):
+        self.label, self.prefix = label, prefix
+        self.first, self.last = ipaddress.ip_address(first), ipaddress.ip_address(last)
+        self.plen = plen                      # độ dài mask khi tạo IP Address (None = theo Prefix bao quanh / 32)
+        self.site = prefix.scope if prefix is not None and isinstance(prefix.scope, Site) else None
+        self.size = int(self.last) - int(self.first) + 1
+
+    @property
+    def cidrs(self):
+        return [str(n) for n in ipaddress.summarize_address_range(self.first, self.last)]
+
+    def hosts(self):
+        cidrs = self.cidrs
+        if len(cidrs) == 1:
+            net = ipaddress.ip_network(cidrs[0])
+            # đúng bằng một mạng con (Prefix / CIDR) -> bỏ địa chỉ mạng và broadcast
+            if net.prefixlen < 31 and self.plen == net.prefixlen:
+                return [str(h) for h in net.hosts()]
+        return [str(ipaddress.ip_address(i)) for i in range(int(self.first), int(self.last) + 1)]
+
+    @classmethod
+    def from_prefix(cls, prefix):
+        net = ipaddress.ip_network(str(prefix.prefix))
+        return cls(str(net), net.network_address, net.broadcast_address, net.prefixlen, prefix)
+
+    @classmethod
+    def parse(cls, text):
+        """'192.168.1.0/24, 10.0.0.10-10.0.0.50 10.0.0.5' -> ([Target], [lỗi])."""
+        out, errors = [], []
+        for tok in re.split(r"[,;\s]+", text or ""):
+            if not tok:
+                continue
+            try:
+                if "-" in tok:
+                    a, b = tok.split("-", 1)
+                    if "." not in b:                              # 10.0.0.10-50
+                        b = a.rsplit(".", 1)[0] + "." + b
+                    lo, hi = ipaddress.IPv4Address(a), ipaddress.IPv4Address(b)
+                    if hi < lo:
+                        raise ValueError("địa chỉ cuối nhỏ hơn địa chỉ đầu")
+                    out.append(cls(tok, lo, hi))
+                elif "/" in tok:
+                    net = ipaddress.IPv4Network(tok, strict=False)
+                    out.append(cls(str(net), net.network_address, net.broadcast_address, net.prefixlen))
+                else:
+                    ip = ipaddress.IPv4Address(tok)
+                    out.append(cls(tok, ip, ip))
+            except ValueError as exc:
+                errors.append(f"{tok}: {exc}")
+        return out, errors
+
+    def attach_prefix(self):
+        """Dải nhập tay: lấy Prefix nhỏ nhất trong IPAM chứa nó (site, VRF, độ dài mask) nếu có."""
+        if self.prefix is not None:
+            return
+        best = None
+        for p in Prefix.objects.filter(prefix__net_contains_or_equals=self.cidrs[0]):
+            if best is None or p.prefix.prefixlen > best.prefix.prefixlen:
+                best = p
+        if best is not None and ipaddress.ip_address(self.last) in ipaddress.ip_network(str(best.prefix)):
+            self.prefix = best
+            self.plen = best.prefix.prefixlen
+            self.site = best.scope if isinstance(best.scope, Site) else None
+
+
 class NetworkDiscovery(Script):
     class Meta:
         name = "Scan: tìm máy mới & cập nhật thông tin máy"
@@ -115,15 +183,19 @@ class NetworkDiscovery(Script):
         scheduling_enabled = True
         job_timeout = 1800
         fieldsets = (
-            ("Scope", ("prefixes", "devices", "virtual_machines")),
+            ("Scope", ("networks", "prefixes", "devices", "virtual_machines")),
             ("What to do", ("find_new", "update_known", "sync_docker")),
             ("How to probe", ("ports", "ssh_credentials")),
             ("Suggestions for new hosts (can be changed when approving)", ("new_kind", "vm_cluster", "site")),
             ("Docker", ("docker_cluster", "mark_missing", "enable_monitoring")),
         )
 
-    prefixes = MultiObjectVar(model=Prefix, required=False, label="Prefixes",
-                              description='Bỏ trống (và không chọn máy) = các prefix Active gắn tag "discover"')
+    networks = StringVar(required=False, label="Networks / IPs",
+                         description="Gõ thẳng dải cần quét, không cần tạo Prefix trước: 192.168.1.0/24, "
+                                     "10.0.0.10-10.0.0.50 (hoặc 10.0.0.10-50), 10.0.0.5 · cách nhau bởi dấu phẩy")
+    prefixes = MultiObjectVar(model=Prefix, required=False, label="Prefixes (IPAM)",
+                              description='Prefix đã có trong IPAM. Bỏ trống cả 3 ô phạm vi = prefix Active gắn tag '
+                                          '"discover"')
     devices = MultiObjectVar(model=Device, required=False, label="Devices",
                              description="Cập nhật thông tin các máy này (không cần nằm trong prefix đã chọn)")
     virtual_machines = MultiObjectVar(model=VirtualMachine, required=False, label="Virtual machines")
@@ -175,15 +247,21 @@ class NetworkDiscovery(Script):
         self.managed = {}                      # (model, pk) -> (obj, ip đã thấy sống, snmp spec đã trả lời)
 
         chosen = list(data.get("devices") or []) + list(data.get("virtual_machines") or [])
+        targets, errors = Target.parse(data.get("networks"))
+        for e in errors:
+            self.log_failure(f"Networks / IPs: không hiểu '{e}' -> bỏ qua")
+        for t in targets:
+            t.attach_prefix()
         prefixes = list(data.get("prefixes") or [])
-        if not prefixes and not chosen:
+        if not prefixes and not chosen and not targets and not errors:
             prefixes = list(Prefix.objects.filter(tags__slug=TAG_DISCOVER, status="active"))
-        if not prefixes and not chosen and not data.get("sync_docker"):
-            self.log_failure('Chưa chọn prefix / máy nào và chưa có prefix Active gắn tag "discover"')
-            return 'Status: NOTHING TO SCAN · chọn prefix hoặc máy (hoặc gắn tag "discover" cho prefix)'
+        targets = [Target.from_prefix(p) for p in prefixes] + targets
+        if not targets and not chosen and not data.get("sync_docker"):
+            self.log_failure('Chưa nhập dải mạng / chọn prefix / máy nào và chưa có prefix Active gắn tag "discover"')
+            return "Status: NOTHING TO SCAN · gõ dải mạng vào ô Networks / IPs (vd. 192.168.1.0/24)"
 
-        for prefix in prefixes:
-            self.scan_prefix(prefix)
+        for target in targets:
+            self.scan_prefix(target)
         for obj in chosen:
             self.managed.setdefault((obj._meta.model_name, obj.pk), (obj, None, None))
         if data.get("update_known"):
@@ -195,7 +273,7 @@ class NetworkDiscovery(Script):
         pend = scanhost.candidate_counts()
         return "\n".join([
             "Mode: " + ("COMMIT (đã ghi vào NetBox)" if commit else "PREVIEW (chưa ghi, chọn Commit để áp dụng)"),
-            f"Scope: {len(prefixes)} prefix · {len(chosen)} máy chọn · scanned {s['scanned']} IP · alive {s['alive']}",
+            f"Scope: {', '.join(t.label for t in targets) or 'không quét mạng'} · {len(chosen)} máy chọn · scanned {s['scanned']} IP · alive {s['alive']}",
             f"Managed (đã có trong NetBox): {s['managed']} thấy trong prefix"
             + (f" · cập nhật {s['updated']} máy, {s['changes']} thay đổi, {s['upd_fail']} lỗi"
                if data.get("update_known") else " · không cập nhật (đã tắt)"),
@@ -212,20 +290,26 @@ class NetworkDiscovery(Script):
         getattr(self, f"log_{level}")(msg, obj)
 
     # ------------------------------------------------------------------- quét prefix
-    def scan_prefix(self, prefix):
-        net = prefix.prefix
-        if net.version != 4:
+    def scan_prefix(self, target):
+        net, prefix = target.label, target.prefix
+        if target.first.version != 4:
             self.log_info(f"Bỏ qua {net}: chỉ hỗ trợ IPv4", prefix)
             return
-        hosts = [str(h) for h in ipaddress.ip_network(str(net)).hosts()]
-        if len(hosts) > MAX_HOSTS:
-            self.log_warning(f"Bỏ qua {net}: {len(hosts)} địa chỉ (giới hạn {MAX_HOSTS}). Mạng Docker /16 được đồng "
+        if target.size > MAX_HOSTS:
+            self.log_warning(f"Bỏ qua {net}: {target.size} địa chỉ (giới hạn {MAX_HOSTS}). Mạng Docker /16 được đồng "
                              "bộ bằng nguồn Docker", prefix)
             return
+        hosts = target.hosts()
         ports = self.ports if len(hosts) <= TCP_SCAN_MAX else []
-        self.log_info(f"Quét {net} ({len(hosts)} địa chỉ{', chỉ ping' if not ports else ''})", prefix)
-        known = {str(ip.address.ip): ip for ip in
-                 IPAddress.objects.filter(address__net_host_contained=str(net)).prefetch_related("assigned_object")}
+        self.log_info(f"Quét {net} ({len(hosts)} địa chỉ{', chỉ ping' if not ports else ''}"
+                      f"{', thuộc prefix ' + str(prefix.prefix) if prefix is not None and str(prefix.prefix) != net else ''})",
+                      prefix)
+        wanted = set(hosts)
+        known = {}
+        for cidr in target.cidrs:
+            for ip in IPAddress.objects.filter(address__net_host_contained=cidr).prefetch_related("assigned_object"):
+                if str(ip.address.ip) in wanted:
+                    known[str(ip.address.ip)] = ip
         results = sweep(hosts, ports)
         # cổng mở trên quá nửa số địa chỉ của prefix -> cũng coi là bị chặn bắt (không phải máy thật)
         if len(hosts) >= 16:
@@ -269,7 +353,7 @@ class NetworkDiscovery(Script):
                           prefix)
             fresh = []
         if fresh:
-            self.probe_new(fresh, prefix)
+            self.probe_new(fresh, target)
 
         alive_ips = {r["ip"] for r in alive}
         silent = 0
@@ -282,7 +366,7 @@ class NetworkDiscovery(Script):
         self.log_info(f"Kết quả {net}: {len(hosts)} địa chỉ · {len(alive)} alive · {len(fresh)} mới · "
                       f"{silent} trong IPAM không trả lời", prefix)
 
-    def probe_new(self, fresh, prefix):
+    def probe_new(self, fresh, target):
         """IP mới: host key (nhận ra máy External đã đổi IP) -> SNMP / SSH với credential được phép -> phân loại."""
         ssh_open = [r for r in fresh if 22 in r["ports"]]
         with ThreadPoolExecutor(max_workers=32) as pool:
@@ -309,8 +393,8 @@ class NetworkDiscovery(Script):
                 r["snmp"], r["snmp_spec"] = info, spec
         self.login_new(fresh)
 
-        kind, cluster = scanhost.kind_for_prefix(prefix, self.data.get("new_kind"), self.data.get("vm_cluster"))
-        site = prefix.scope if isinstance(prefix.scope, Site) else self.data.get("site")
+        kind, cluster = scanhost.kind_for_network(target.cidrs, self.data.get("new_kind"), self.data.get("vm_cluster"))
+        site = target.site or self.data.get("site")
         for r in fresh:
             if r.get("ssh"):
                 cat, reason = "ours", f"Đăng nhập SSH được bằng credential \"{r['ssh_cred_name']}\""
@@ -323,10 +407,10 @@ class NetworkDiscovery(Script):
             self.stats[cat] += 1
             info = {"dns": r.get("dns", ""), "ping": r["ping"], "rtt": r.get("rtt"), "ports": r["ports"],
                     "ssh_banner": r.get("ssh_banner", ""), "ssh": scanhost.slim_ssh(r.get("ssh")),
-                    "ssh_cred": r.get("ssh_cred"),
+                    "ssh_cred": r.get("ssh_cred"), "net": target.label, "plen": target.plen,
                     "snmp": {k: v for k, v in (r.get("snmp") or {}).items() if k in ("sysName", "sysDescr")} or None}
             cand, created = ScanCandidate.objects.update_or_create(address=r["ip"], defaults=dict(
-                prefix=prefix, category=cat, reason=reason[:300], status="pending",
+                prefix=target.prefix, category=cat, reason=reason[:300], status="pending",
                 name=scanhost.host_name(dict(info, ip=r["ip"])), kind=kind, cluster=cluster, site=site, info=info,
                 host_key=r.get("host_key", ""), last_seen=self.now))
             label = "OURS" if cat == "ours" else "UNKNOWN"

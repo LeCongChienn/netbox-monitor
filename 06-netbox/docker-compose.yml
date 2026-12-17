@@ -64,7 +64,10 @@ services:
       context: .
       args:
         NETBOX_VERSION: ${NETBOX_VERSION}
+    # gunicorn đọc cấu hình từ file (preload, 2 worker x 4 thread, max_requests) - xem gunicorn.conf.py
+    command: ["gunicorn", "-c", "/opt/netbox/gunicorn.conf.py", "netbox.wsgi"]
     volumes:
+      - ./gunicorn.conf.py:/opt/netbox/gunicorn.conf.py:ro
       - netbox-static:/opt/netbox/netbox/static
       - netbox-media:/opt/netbox/netbox/media
       - ./scripts:/opt/netbox/custom-scripts:ro   # custom script (HealthCheck...), xem SCRIPTS_ROOT

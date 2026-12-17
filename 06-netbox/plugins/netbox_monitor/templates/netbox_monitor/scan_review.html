@@ -73,7 +73,7 @@
         <table class="table table-hover card-table">
           <thead><tr>
             <th class="w-1">{% if can_decide %}<input type="checkbox" class="form-check-input" onclick="document.querySelectorAll('input[name=pk]').forEach(c => c.checked = this.checked)">{% endif %}</th>
-            <th>Address</th><th>Category</th><th>Why</th><th>Suggested name</th><th>Type</th><th>What we saw</th><th>Prefix</th>
+            <th>Address</th><th>Category</th><th>Why</th><th>Suggested name</th><th>Type</th><th>What we saw</th><th>Network</th>
             <th>{% if show == 'external' %}Marked by{% else %}Last seen{% endif %}</th>
           </tr></thead>
           <tbody>
@@ -86,7 +86,7 @@
                 <td>{{ c.name|placeholder }}</td>
                 <td class="text-nowrap">{{ c.get_kind_display }}{% if c.kind == 'vm' %}<div class="small text-secondary">{{ c.cluster|placeholder }}</div>{% endif %}</td>
                 <td class="small text-secondary">{{ c.summary }}{% if c.host_key %}<div class="font-monospace">{{ c.host_key }}</div>{% endif %}</td>
-                <td class="text-nowrap">{{ c.prefix.prefix|placeholder }}</td>
+                <td class="text-nowrap">{% if c.prefix %}{{ c.prefix.prefix }}{% else %}{{ c.info.net|placeholder }}{% endif %}</td>
                 <td class="text-nowrap small">
                   {% if show == 'external' %}{{ c.decided_by|placeholder }}{% if c.decided %}<div class="text-secondary">{{ c.decided|timesince }} ago</div>{% endif %}
                   {% else %}{% if c.last_seen %}{{ c.last_seen|timesince }} ago{% else %}—{% endif %}{% endif %}

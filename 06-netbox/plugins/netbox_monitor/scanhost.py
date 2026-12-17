@@ -145,8 +145,8 @@ def mon_fields(r):
     return {'mon_method': 'icmp'}
 
 
-def kind_for_prefix(prefix, choice='auto', vm_cluster=None):
-    """auto: prefix có nhiều VM hơn Device (bỏ adapter ảo phía host, vd. VMnet8) -> VM trong cluster của chúng."""
+def kind_for_network(cidrs, choice='auto', vm_cluster=None):
+    """auto: dải mạng có nhiều VM hơn Device (bỏ adapter ảo phía host, vd. VMnet8) -> VM trong cluster của chúng."""
     from collections import Counter
     choice = (choice or 'auto').lower()
     if choice == 'device':
@@ -154,7 +154,10 @@ def kind_for_prefix(prefix, choice='auto', vm_cluster=None):
     if choice == 'vm':
         return 'vm', vm_cluster
     vms, devs, hypervisors = Counter(), 0, set()
-    for ip in IPAddress.objects.filter(address__net_host_contained=str(prefix.prefix)):
+    ips = IPAddress.objects.none()
+    for cidr in cidrs:
+        ips = ips | IPAddress.objects.filter(address__net_host_contained=cidr)
+    for ip in ips:
         o = ip.assigned_object
         if isinstance(o, VMInterface) and o.virtual_machine.cluster_id:
             vms[o.virtual_machine.cluster] += 1
@@ -223,7 +226,7 @@ def create_host(cand, kind=None, cluster=None, site=None, monitor=False, log=Non
     platform = guess_platform(r)
     common = dict(name=name, role=role, platform=platform, status='active', description=describe(r)[:200],
                   comments=f'Tạo bởi Scan, duyệt ngày {now:%Y-%m-%d %H:%M}'
-                           + (f' (prefix {prefix.prefix})' if prefix is not None else '')
+                           + (f' (dải {r.get("net") or prefix.prefix})' if prefix is not None or r.get('net') else '')
                            + f'. Lý do nhận là máy của mình: {cand.reason or cand.get_category_display()}.')
     if kind == 'vm':
         obj = VirtualMachine(cluster=cluster, site=getattr(cluster, '_site', None) or site, **common)
@@ -246,7 +249,7 @@ def create_host(cand, kind=None, cluster=None, site=None, monitor=False, log=Non
     itf.full_clean()
     itf.save()
     if ip is None:
-        plen = prefix.prefix.prefixlen if prefix is not None else 32
+        plen = prefix.prefix.prefixlen if prefix is not None else (r.get('plen') or 32)
         dns = r.get('dns') or ''
         ip = IPAddress(address=f'{cand.address}/{plen}', vrf=getattr(prefix, 'vrf', None), status='active',
                        dns_name=dns[:255] if re.match(r'^[\w.-]+$', dns) else '',
