@@ -122,6 +122,11 @@ HR_RAM, HR_DISK = "1.3.6.1.2.1.25.2.1.2", "1.3.6.1.2.1.25.2.1.4"
 # ---------------------------------------------------------------------------
 # Thu thập dữ liệu
 # ---------------------------------------------------------------------------
+# Số luồng thu thập: chủ yếu là chờ mạng (ping / TCP / Docker API) nên để cao; SSH tốn CPU khi bắt tay -> ít hơn
+IO_WORKERS = int(os.environ.get("MON_IO_WORKERS", "64"))
+SSH_WORKERS = int(os.environ.get("MON_SSH_WORKERS", "16"))
+
+
 def fmt_uptime(seconds):
     d, rem = divmod(int(seconds), 86400)
     h, rem = divmod(rem, 3600)
@@ -662,7 +667,9 @@ class HealthCheck(Script):
 
     # -------------------------------------------------------------------
     def collect(self, targets):
-        """TCP / ICMP / Docker chạy song song bằng thread, SNMP chạy song song bằng asyncio.
+        """Mọi kiểu kiểm tra chạy ĐỒNG THỜI (chủ yếu là chờ mạng): ping / TCP / Docker trong một pool lớn, SSH trong
+        pool riêng nhỏ hơn (bắt tay mã hoá tốn CPU), SNMP bằng asyncio ở luồng chính trong lúc các pool đang chạy.
+        Trước đây các bước chạy lần lượt, ping chờ xong hết mới bắt đầu -> thời gian = tổng các bước.
         auto = thử SNMP trước, máy chưa có SNMP thì lùi về TCP (bật snmpd xong tự có số liệu chi tiết)."""
         results = [None] * len(targets)
         tcp_idx, snmp_idx, docker_idx, icmp_idx, ssh_idx = [], [], [], [], []
@@ -678,10 +685,6 @@ class HealthCheck(Script):
             r = self.ssh_poll(c.address, c.ssh)
             return {"method": "ssh", "ip": c.address, "data": r["data"], "error": r["error"], "ssh": r}
 
-        with ThreadPoolExecutor(max_workers=20) as ex:
-            for i, r in zip(ssh_idx, ex.map(lambda i: ssh(targets[i]), ssh_idx)):
-                results[i] = r
-
         def tcp(obj):
             ip = self.addr(obj)
             ports = self.conf(obj).ports
@@ -694,34 +697,36 @@ class HealthCheck(Script):
                 res["tcp"] = tcp(obj)
             return res
 
-        with ThreadPoolExecutor(max_workers=20) as ex:
-            for i, r in zip(tcp_idx, ex.map(lambda i: tcp(targets[i]), tcp_idx)):
-                results[i] = r
-            for i, r in zip(docker_idx, ex.map(lambda i: docker(targets[i]), docker_idx)):
-                results[i] = r
-
-        if snmp_idx:
-            if not HAS_SNMP:
-                self.log_failure("Chưa cài pysnmp trong image (local_requirements.txt) - bỏ qua thiết bị SNMP")
-                for i in snmp_idx:
-                    results[i] = {"method": "snmp", "ip": self.addr(targets[i]), "data": None,
-                                  "error": "pysnmp is not installed"}
-            else:
-                jobs = [(self.addr(targets[i]), self.conf(targets[i]).snmp) for i in snmp_idx]
-                for i, (ip, _), data in zip(snmp_idx, jobs, asyncio.run(snmp_poll_all(jobs))):
-                    results[i] = {"method": "snmp", "ip": ip, "data": data}
-            # auto: SNMP không trả lời -> kiểm tra TCP thay thế
-            fallback = [i for i in snmp_idx if self.conf(targets[i]).method == "auto" and not results[i].get("data")]
-            with ThreadPoolExecutor(max_workers=20) as ex:
-                for i, r in zip(fallback, ex.map(lambda i: tcp(targets[i]), fallback)):
-                    r["auto"] = True
-                    results[i] = r
-
         # ping ICMP cho mọi host có địa chỉ IP (container Docker kiểm tra qua Docker API, bỏ qua)
-        ping_idx = [i for i in range(len(targets)) if results[i]["method"] != "docker" and is_ip(results[i]["ip"])]
-        with ThreadPoolExecutor(max_workers=20) as ex:
-            for i, r in zip(ping_idx, ex.map(lambda i: icmp_ping(results[i]["ip"]), ping_idx)):
-                results[i]["icmp"] = r
+        docker_set = set(docker_idx)
+        ping_addr = {i: self.addr(targets[i]) for i in range(len(targets)) if i not in docker_set}
+        ping_addr = {i: a for i, a in ping_addr.items() if is_ip(a)}
+        with ThreadPoolExecutor(max_workers=IO_WORKERS) as io, ThreadPoolExecutor(max_workers=SSH_WORKERS) as sp:
+            f_ping = {i: io.submit(icmp_ping, a) for i, a in ping_addr.items()}
+            f_tcp = {i: io.submit(tcp, targets[i]) for i in tcp_idx}
+            f_docker = {i: io.submit(docker, targets[i]) for i in docker_idx}
+            f_ssh = {i: sp.submit(ssh, targets[i]) for i in ssh_idx}
+
+            if snmp_idx:
+                if not HAS_SNMP:
+                    self.log_failure("Chưa cài pysnmp trong image (local_requirements.txt) - bỏ qua thiết bị SNMP")
+                    for i in snmp_idx:
+                        results[i] = {"method": "snmp", "ip": self.addr(targets[i]), "data": None,
+                                      "error": "pysnmp is not installed"}
+                else:
+                    jobs = [(self.addr(targets[i]), self.conf(targets[i]).snmp) for i in snmp_idx]
+                    for i, (ip, _), data in zip(snmp_idx, jobs, asyncio.run(snmp_poll_all(jobs))):
+                        results[i] = {"method": "snmp", "ip": ip, "data": data}
+                # auto: SNMP không trả lời -> kiểm tra TCP thay thế
+                fallback = [i for i in snmp_idx if self.conf(targets[i]).method == "auto" and not results[i].get("data")]
+                for i, f in [(i, io.submit(tcp, targets[i])) for i in fallback]:
+                    results[i] = dict(f.result(), auto=True)
+
+            for futures in (f_tcp, f_docker, f_ssh):
+                for i, f in futures.items():
+                    results[i] = f.result()
+            for i, f in f_ping.items():
+                results[i]["icmp"] = f.result()
         return results
 
     # -------------------------------------------------------------------

@@ -147,7 +147,8 @@ fi
 section "Container"
 running=$(docker ps --format '{{.Names}}')
 insp() { docker inspect -f "$2" "$1" 2>/dev/null; }
-for c in netbox-netbox-1 netbox-netbox-worker-1 netbox-nginx-1 netbox-docker-proxy-1 dns-dnsmasq-1 proxy-proxy-1 \
+workers=$(echo "$running" | grep '^netbox-netbox-worker-' | sort | tr '\n' ' '); workers=${workers:-netbox-netbox-worker-1}
+for c in netbox-netbox-1 $workers netbox-nginx-1 netbox-docker-proxy-1 dns-dnsmasq-1 proxy-proxy-1 \
          collector-collector-1; do
     echo "$running" | grep -qx "$c" || { warn "$c không chạy"; continue; }
     ro=$(insp "$c" '{{.HostConfig.ReadonlyRootfs}}')
@@ -159,7 +160,7 @@ for c in netbox-netbox-1 netbox-netbox-worker-1 netbox-nginx-1 netbox-docker-pro
     case "$nnp" in *no-new-privileges*) ok "$c: no-new-privileges";; *) fail "$c: thiếu no-new-privileges";; esac
     case "$caps" in *ALL*) ok "$c: cap_drop ALL";; *) fail "$c: chưa cap_drop ALL";; esac
 done
-for c in netbox-netbox-1 netbox-netbox-worker-1; do
+for c in netbox-netbox-1 $workers; do
     echo "$running" | grep -qx "$c" || continue
     rw=$(docker inspect -f '{{range .Mounts}}{{if and (eq .Type "bind") .RW}}{{.Destination}} {{end}}{{end}}' "$c")
     [ -z "$rw" ] && ok "$c: mọi bind mount (plugin/script/template) chỉ đọc" || fail "$c: bind mount ghi được: $rw"

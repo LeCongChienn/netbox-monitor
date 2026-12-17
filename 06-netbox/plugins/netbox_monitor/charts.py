@@ -13,7 +13,7 @@ PERIODS = {
     '1h': (timedelta(hours=1), False),
     '6h': (timedelta(hours=6), False),
     '24h': (timedelta(hours=24), False),
-    '7d': (timedelta(days=7), False),
+    '7d': (timedelta(days=7), True),     # theo giờ (168 điểm) thay vì ~10 000 điểm thô
     '30d': (timedelta(days=30), True),
     '90d': (timedelta(days=90), True),
 }

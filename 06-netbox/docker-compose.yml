@@ -87,6 +87,8 @@ services:
   # ---------- Worker chạy tác vụ nền (webhook, script, job) ----------
   netbox-worker:
     <<: *netbox-common
+    # 2 worker: một Scan / Discovery chạy lâu không chặn HealthCheck mỗi phút (mỗi worker chỉ chạy 1 job một lúc)
+    scale: 2
     command: ["python", "manage.py", "rqworker", "high", "default", "low"]
     environment:
       SKIP_INIT: "true"          # netbox đã migrate rồi, worker không làm lại

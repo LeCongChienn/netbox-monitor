@@ -16,7 +16,8 @@ class MonitorConfig(PluginConfig):
     # Chưa có tài khoản admin -> mọi trang chuyển tới /plugins/monitor/setup/ (firstrun.py)
     middleware = ['netbox_monitor.firstrun.FirstRunMiddleware']
     default_settings = {
-        'history_days': 7,        # lịch sử thô (mỗi phút)
+        'history_days': 2,        # lịch sử thô (mỗi phút): biểu đồ <= 24h + trigger kéo dài; dài hơn dùng trend
+        'item_days': 7,           # item không có số liệu mới quá số ngày này -> xoá (kèm history / trend)
         'trend_days': 90,         # tổng hợp theo giờ
         'problem_days': 90,       # problem đã hồi phục
     }

@@ -252,8 +252,12 @@ class Engine:
         return OPERATOR_FUNC[trig.operator](v, trig.threshold)
 
     def _firing(self, trig, item, now):
+        # giá trị hiện tại (cũng nằm trong History) chưa vượt ngưỡng -> chắc chắn chưa firing, khỏi đọc History.
+        # Máy bình thường gần như không phát sinh truy vấn nào ở đây (trước: mỗi trigger x item x phút một truy vấn).
+        if not self._cond(trig, item.last_value):
+            return False
         if not trig.duration:
-            return self._cond(trig, item.last_value)
+            return True
         since = now - timedelta(minutes=trig.duration)
         vals = list(History.objects.filter(item=item, clock__gt=since).values_list('value', flat=True))
         return len(vals) >= max(1, trig.duration - 1) and all(self._cond(trig, v) for v in vals)
@@ -500,7 +504,8 @@ class Engine:
 
     # ------------------------------------------------------------------ dọn dẹp
     def housekeeping(self, now):
-        History.objects.filter(clock__lt=now - timedelta(days=cfg('history_days', 7))).delete()
+        History.objects.filter(clock__lt=now - timedelta(days=cfg('history_days', 2))).delete()
         Trend.objects.filter(clock__lt=now - timedelta(days=cfg('trend_days', 90))).delete()
         Problem.objects.filter(resolved__lt=now - timedelta(days=cfg('problem_days', 90))).delete()
-        Item.objects.filter(last_clock__lt=now - timedelta(days=cfg('history_days', 7))).delete()
+        # item không còn số liệu (máy bị gỡ giám sát / interface bị xoá) -> xoá, kéo theo history + trend của nó
+        Item.objects.filter(last_clock__lt=now - timedelta(days=cfg('item_days', 7))).delete()
