@@ -1,0 +1,73 @@
+{% extends 'generic/_base.html' %}
+{% load helpers %}
+{# Monitor → Settings → Zabbix (zabbix_views.py): kết nối Zabbix có sẵn, thử kết nối, nút sang Zabbix import #}
+
+{% block title %}Zabbix connection{% endblock %}
+
+{% block subtitle %}
+  <div class="text-secondary">Optional. Connect to the company's existing Zabbix to import hosts and pull problems. Without Zabbix leave it disabled.</div>
+{% endblock %}
+
+{% block content %}
+<div class="row">
+  <div class="col-lg-7">
+    <form method="post" class="card">
+      {% csrf_token %}
+      <h2 class="card-header">Connection</h2>
+      <div class="card-body">
+        {% if form.non_field_errors %}<div class="alert alert-danger">{{ form.non_field_errors|join:" " }}</div>{% endif %}
+        <div class="form-check form-switch mb-3">
+          {{ form.enabled }} <label class="form-check-label fw-bold" for="{{ form.enabled.id_for_label }}">Enabled</label>
+          <div class="form-text">{{ form.enabled.help_text }}</div>
+        </div>
+        {% for f in form %}{% if f.name != 'enabled' %}
+          {% if f.field.widget.input_type == 'checkbox' %}
+            <div class="form-check mb-3">{{ f }} <label class="form-check-label" for="{{ f.id_for_label }}">{{ f.label|capfirst }}</label>
+              {% if f.help_text %}<div class="form-text">{{ f.help_text }}</div>{% endif %}
+              {% for e in f.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}</div>
+          {% else %}
+            <div class="mb-3">
+              <label class="form-label" for="{{ f.id_for_label }}">{{ f.label|capfirst }}
+                {% if f.name == 'new_token' %}<span class="badge {% if has_token %}bg-green-lt{% else %}bg-secondary-lt{% endif %} ms-1">{% if has_token %}saved (encrypted){% else %}not set{% endif %}</span>{% endif %}</label>
+              {{ f }}
+              {% if f.help_text %}<div class="form-text">{{ f.help_text }}</div>{% endif %}
+              {% for e in f.errors %}<div class="text-danger small">{{ e }}</div>{% endfor %}
+            </div>
+          {% endif %}
+        {% endif %}{% endfor %}
+      </div>
+      <div class="card-footer d-flex gap-2 justify-content-end">
+        <button type="submit" name="action" value="test" class="btn btn-outline-primary"><i class="mdi mdi-lan-connect"></i> Save &amp; test connection</button>
+        <button type="submit" name="action" value="save" class="btn btn-primary"><i class="mdi mdi-content-save"></i> Save</button>
+      </div>
+    </form>
+  </div>
+  <div class="col-lg-5">
+    <div class="card mb-3">
+      <h2 class="card-header">Status</h2>
+      <table class="table table-hover attr-table mb-0">
+        <tr><th scope="row">Integration</th><td>{% if cfg.enabled %}<span class="badge bg-green">On</span>{% else %}<span class="badge bg-secondary">Off</span>{% endif %}
+          {% if cfg.source == 'env' and cfg.enabled %}<span class="text-secondary small">(from .env — save this form to manage it here)</span>{% endif %}</td></tr>
+        <tr><th scope="row">API URL</th><td>{{ cfg.url|default:"—" }}</td></tr>
+        <tr><th scope="row">Last test</th><td>{% if object.last_test %}{{ object.last_test|date:"Y-m-d H:i" }}{% else %}—{% endif %}</td></tr>
+        <tr><th scope="row">Zabbix version</th><td>{{ object.last_version|default:"—" }}</td></tr>
+        <tr><th scope="row">Last error</th><td class="text-danger small">{{ object.last_error|default:"—" }}</td></tr>
+        <tr><th scope="row">Pull problems</th><td>{% checkmark cfg.pull_problems %}</td></tr>
+      </table>
+    </div>
+    <div class="card mb-3">
+      <h2 class="card-header">Use it</h2>
+      <div class="card-body">
+        <p class="mb-2"><a href="{{ import_url }}" class="btn btn-primary btn-sm{% if not cfg.enabled %} disabled{% endif %}"><i class="mdi mdi-database-import"></i> Import hosts from Zabbix</a></p>
+        <p class="small text-secondary">Devices / VMs, IPs, interfaces, MAC, vendor / model / serial, OS, CPU / RAM / disk, LLDP neighbours → NetBox, then a network map per site. Read-only on Zabbix.</p>
+        <p class="mb-2"><a href="{{ sync_url }}" class="btn btn-outline-secondary btn-sm{% if not cfg.enabled %} disabled{% endif %}"><i class="mdi mdi-alpha-z-box"></i> Push NetBox hosts to Zabbix</a></p>
+        <p class="small text-secondary mb-0">Opposite direction (optional): creates hosts on Zabbix for devices tagged <code>zabbix</code>. Needs a token with write rights.</p>
+      </div>
+    </div>
+    <div class="alert alert-info small">
+      Token: Zabbix → <strong>Users → API tokens</strong> (hoặc User settings → API tokens) của một user <strong>chỉ đọc</strong> (role User, quyền Read trên host group cần nhập). Token lưu mã hoá, không hiện lại.
+      Không có Zabbix: để <strong>Enabled</strong> tắt — mọi phần Zabbix đứng yên.
+    </div>
+  </div>
+</div>
+{% endblock %}

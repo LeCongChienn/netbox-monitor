@@ -2,7 +2,7 @@ from django.urls import include, path
 
 from utilities.urls import get_model_urls
 
-from . import clear_views, invsync_views, scan_views, views  # noqa: F401  (đăng ký view bằng @register_model_view)
+from . import clear_views, invsync_views, scan_views, views, zabbix_views  # noqa: F401  (đăng ký view bằng @register_model_view)
 from .firstrun import FirstRunSetupView
 
 urlpatterns = [
@@ -14,6 +14,11 @@ urlpatterns = [
     path('scan/<str:key>/', scan_views.ScanView.as_view(), name='scan_run'),
     # không đặt dưới scan/: sidebar tô sáng mục có link là tiền tố của URL
     path('scan-review/', scan_views.ScanReviewView.as_view(), name='scan_review'),
+
+    # Kết nối Zabbix có sẵn (tuỳ chọn)
+    path('zabbix/settings/', zabbix_views.ZabbixSettingsView.as_view(), name='zabbix_settings'),
+    # Dựng Network map từ device + cable đang có
+    path('maps/build/', views.NetworkMapBuildView.as_view(), name='networkmap_build'),
 
     # Clear data: xoá theo nhóm + rollback (chỉ superuser)
     path('clear/', clear_views.ClearView.as_view(), name='clear'),

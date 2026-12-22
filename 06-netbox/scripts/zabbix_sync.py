@@ -8,7 +8,7 @@ NetBox là nguồn sự thật: Device / VM gắn tag "zabbix" được tạo / 
   - Template: "ICMP Ping" + theo Platform: Windows -> "Windows by SNMP", còn lại -> "Linux by SNMP" (chỉ khi dùng SNMP).
     Chỉ THÊM template, không gỡ template bạn tự gắn trên Zabbix.
   - Tuỳ chọn: tắt (disable, không xoá) host Zabbix có tag netbox nhưng không còn gắn tag "zabbix" trong NetBox.
-Cần ZABBIX_API_TOKEN trong .env (token của user có quyền ghi host). Bỏ "Commit" để xem trước, không gửi gì sang Zabbix.
+Cần kết nối Zabbix (Monitor → Settings → Zabbix) với token của user có quyền ghi host. Bỏ "Commit" để xem trước, không gửi gì sang Zabbix.
 """
 import os
 import re
@@ -50,9 +50,8 @@ class ZabbixSync(Script):
     def run(self, data, commit):
         api = ZabbixAPI()
         if not api.configured:
-            self.log_failure("Chưa đặt ZABBIX_API_TOKEN trong 06-netbox/.env (Zabbix: User settings -> API tokens), "
-                             "rồi chạy: docker compose up -d netbox netbox-worker")
-            return "Status: NOT CONFIGURED · ZABBIX_API_TOKEN chưa đặt · không đồng bộ host nào"
+            self.log_failure("Chưa cấu hình kết nối Zabbix: Monitor → Settings → Zabbix (URL + API token, bật Enabled)")
+            return "Status: NOT CONFIGURED · chưa cấu hình Zabbix · không đồng bộ host nào"
         try:
             self.log_info(f"Zabbix API {api.call('apiinfo.version')}")
             self.api, self.commit = api, commit

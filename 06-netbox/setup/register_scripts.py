@@ -1,5 +1,5 @@
 # Khởi tạo phần "chạy tay một lần" của lab trên NetBox mới (install.sh gọi; chạy lại nhiều lần không sao):
-#   1. đăng ký 4 custom script trong ./scripts (ScriptModule) -> hiện ở Monitor -> Scan & discovery
+#   1. đăng ký 5 custom script trong ./scripts (ScriptModule) -> hiện ở Monitor -> Scan & discovery
 #   2. hẹn HealthCheck chạy mỗi 1 phút (không có job này = không giám sát gì cả)
 #   3. JOB_RETENTION = 3 ngày (job cũ tự xoá)
 # Chạy tay: docker compose exec -T netbox python manage.py shell < setup/register_scripts.py
@@ -10,7 +10,7 @@ from extras.jobs import ScriptJob
 from extras.models import Script, ScriptModule
 from users.models import User
 
-FILES = ['health_check.py', 'discovery.py', 'zabbix_sync.py', 'network_discovery.py']
+FILES = ['health_check.py', 'discovery.py', 'zabbix_sync.py', 'zabbix_import.py', 'network_discovery.py']
 
 for f in FILES:
     m = ScriptModule.objects.filter(file_path=f).first()

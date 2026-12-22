@@ -116,6 +116,10 @@ groups = [
                           permissions=['tenancy.view_contactrole'])]),
         _item('Inventory settings', link='plugins:netbox_monitor:inventory_settings',
               permissions=['netbox_monitor.change_inventorysettings']),
+        _item('Zabbix', link='plugins:netbox_monitor:zabbix_settings',
+              permissions=['netbox_monitor.change_zabbixsettings'], buttons=[
+                  _button('Import hosts from Zabbix', 'mdi mdi-database-import', '/plugins/monitor/scan/zabbix-import/',
+                          permissions=['extras.run_script'])]),
         _item('System status', link='plugins:netbox_monitor:system', permissions=['core.view_job']),
         # Xoá dữ liệu theo nhóm + rollback (view tự kiểm tra superuser)
         _item('Clear data', link='plugins:netbox_monitor:clear', permissions=['netbox_monitor.delete_clearbatch'],

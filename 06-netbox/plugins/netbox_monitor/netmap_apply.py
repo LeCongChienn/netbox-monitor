@@ -357,3 +357,40 @@ def new_site_slug(name):
     while Site.objects.filter(slug=slug).exists():
         slug, i = f'{base}-{i}', i + 1
     return slug
+
+
+def build_from_netbox(site, user=None, comment=''):
+    """Dựng Network map cho site từ dữ liệu ĐANG CÓ trong NetBox (Device + Cable: do Scan, Zabbix import, nhập tay…).
+    Không tạo / sở hữu / xoá đối tượng nào (map chỉ là lớp xem, NetworkMapObject trống) -> xoá map hay cập nhật bằng
+    file sau này không đụng tới thiết bị có sẵn. Bản đồ luôn vẽ theo dữ liệu sống của site, chưa có toạ độ thì tự xếp
+    tầng (layered). Đã có map cho site -> trả (map, False), không đổi gì.
+    Trả (NetworkMap, created)."""
+    import hashlib
+
+    from django.utils import timezone
+
+    from .models import NetworkMap, NetworkMapRevision
+    from .netmap_formats import fingerprint
+    existing = NetworkMap.objects.filter(site=site).first()
+    if existing is not None:
+        return existing, False
+    name = site.name[:100]
+    if NetworkMap.objects.filter(name=name).exists():
+        name = f'{site.name} (auto)'[:100]
+    netmap = NetworkMap(name=name, site=site, description='Built from NetBox data (devices + cables)'[:200],
+                        comments=comment or 'Tạo tự động từ thiết bị + cable đang có trong NetBox.')
+    netmap.full_clean()
+    netmap.save()
+    topo = current_topology(netmap)
+    # toạ độ lưới tạm của current_topology không lưu: map mới không có layout -> bản đồ tự xếp tầng
+    data = to_json(netmap, topo).encode()
+    rev = NetworkMapRevision(
+        map=netmap, number=1, status='applied', kind='import', file_name=f'{name}.json', file_format='NetBox',
+        file_size=len(data), sha256=hashlib.sha256(data).hexdigest(), content=data, fingerprint=fingerprint(topo),
+        topology=topo, user=user, comment=(comment or 'Built from NetBox data')[:200], applied=timezone.now(),
+        result={'counts': {'device_existing': len(topo['nodes']), 'cable_existing': len(topo['links'])},
+                'changes': [], 'warnings': [], 'layout': {}})
+    rev.save()
+    netmap.current_revision = rev
+    netmap.save()
+    return netmap, True

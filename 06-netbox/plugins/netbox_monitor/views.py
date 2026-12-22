@@ -637,7 +637,7 @@ def host_context(request, host):
 
 def _zabbix_link(host):
     from .zabbix import ZabbixAPI, host_link
-    return host_link(host) if ZabbixAPI().configured else ''
+    return host_link(host) if ZabbixAPI().configured else ''  # noqa
 
 
 @register_model_view(Device, 'monitoring', path='monitoring')
@@ -1384,15 +1384,13 @@ class SystemView(LoginRequiredMixin, PermissionRequiredMixin, View):
         stale = Item.objects.filter(object_type_id__in=ct_ids, key='available', last_clock__lt=stale_cut).count()
 
         email = getattr(settings, 'EMAIL', {}) or {}
-        zbx = {'configured': bool(os.environ.get('ZABBIX_API_TOKEN')), 'version': None, 'error': None}
-        try:
+        from .zabbix import config as zbx_config, test_connection
+        zcfg = zbx_config()
+        zbx = {'configured': zcfg['enabled'], 'version': None, 'error': None}
+        if zcfg['enabled']:
             from .zabbix import ZabbixAPI
-            api = ZabbixAPI(timeout=3)
-            zbx['version'] = api.call('apiinfo.version')
-            if zbx['configured']:
-                api.call('host.get', {'countOutput': True, 'limit': 1})
-        except Exception as exc:
-            zbx['error'] = str(exc)[:200]
+            t = test_connection(ZabbixAPI(timeout=3))
+            zbx['version'], zbx['error'] = t['version'] or None, (t['error'] or None) if not t['ok'] else None
         integrations = [
             ('Email (SMTP)', bool(email.get('SERVER') and email.get('FROM_EMAIL')),
              f"{email.get('SERVER') or '—'}:{email.get('PORT') or ''}"),
@@ -1400,7 +1398,7 @@ class SystemView(LoginRequiredMixin, PermissionRequiredMixin, View):
              'TELEGRAM_BOT_TOKEN set' if os.environ.get('TELEGRAM_BOT_TOKEN') else 'TELEGRAM_BOT_TOKEN not set'),
             ('Zabbix API', bool(zbx['version']) and zbx['configured'] and not zbx['error'],
              (f"Zabbix {zbx['version']}" if zbx['version'] else '') +
-             ('' if zbx['configured'] else ' · ZABBIX_API_TOKEN not set') +
+             ('' if zbx['configured'] else 'Not configured (optional) · Monitor → Settings → Zabbix') +
              (f" · {zbx['error']}" if zbx['error'] else '')),
             ('Webhook', Action.objects.filter(enabled=True).exclude(webhook_url='').exists(),
              f"{Action.objects.filter(enabled=True).exclude(webhook_url='').count()} actions with webhook"),
@@ -1431,6 +1429,17 @@ class ImportMapButton(ObjectAction):
     label = 'Import from file'
     permissions_required = {'add'}
     template_name = 'netbox_monitor/buttons/map_import.html'
+
+
+class BuildMapButton(ObjectAction):
+    name = 'build'
+    label = 'Build from NetBox data'
+    permissions_required = {'add'}
+    template_name = 'netbox_monitor/buttons/map_build.html'
+
+    @classmethod
+    def get_url(cls, obj):
+        return reverse('plugins:netbox_monitor:networkmap_build')
 
 
 class UpdateMapButton(ObjectAction):
@@ -1518,7 +1527,7 @@ class NetworkMapListView(generic.ObjectListView):
     table = tables.NetworkMapTable
     filterset = filtersets.NetworkMapFilterSet
     filterset_form = forms.NetworkMapFilterForm
-    actions = (ImportMapButton, BulkExport, BulkDelete)
+    actions = (ImportMapButton, BuildMapButton, BulkExport, BulkDelete)
 
 
 @register_model_view(NetworkMap)
@@ -1549,6 +1558,39 @@ class NetworkMapView(generic.ObjectView):
             'map_pending': instance.revisions.filter(status='pending', user=request.user).first(),
             'map_data_url': reverse('plugins:netbox_monitor:map_data') + f'?site={instance.site_id}&all=1&map={instance.pk}',
         }
+
+
+class NetworkMapBuildView(LoginRequiredMixin, PermissionRequiredMixin, View):
+    """Dựng Network map cho site chưa có map, từ Device + Cable đang có (Scan, Zabbix import, nhập tay). Map chỉ là
+    lớp xem: không tạo / xoá đối tượng NetBox nào."""
+    permission_required = ('netbox_monitor.add_networkmap', 'dcim.view_device', 'dcim.view_cable')
+    template_name = 'netbox_monitor/networkmap_build.html'
+
+    def get(self, request):
+        from dcim.models import Cable
+        sites = []
+        for site in Site.objects.restrict(request.user, 'view').filter(network_map__isnull=True).order_by('name'):
+            n_dev = Device.objects.filter(site=site).count()
+            n_cab = Cable.objects.filter(terminations___device__site=site).distinct().count()
+            sites.append({'site': site, 'devices': n_dev, 'cables': n_cab})
+        return render(request, self.template_name, {
+            'sites': sites, 'return_url': reverse('plugins:netbox_monitor:networkmap_list'),
+            'maps': NetworkMap.objects.select_related('site')})
+
+    def post(self, request):
+        from .netmap_apply import build_from_netbox
+        ids = [int(x) for x in request.POST.getlist('site') if x.isdigit()]
+        made = []
+        for site in Site.objects.restrict(request.user, 'view').filter(pk__in=ids, network_map__isnull=True):
+            netmap, created = build_from_netbox(site, request.user)
+            if created:
+                made.append(netmap)
+        if not made:
+            messages.info(request, 'Chọn ít nhất một site chưa có map.')
+            return redirect('plugins:netbox_monitor:networkmap_build')
+        messages.success(request, f'Built {len(made)} network map(s): ' + ', '.join(m.name for m in made))
+        return redirect(made[0].get_absolute_url() if len(made) == 1 else
+                        reverse('plugins:netbox_monitor:networkmap_list'))
 
 
 @register_model_view(NetworkMap, 'edit')

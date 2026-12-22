@@ -1223,3 +1223,53 @@ class ClearBatch(models.Model):
 
     def __str__(self):
         return f'Clear #{self.pk} ({self.created:%Y-%m-%d %H:%M})'
+
+
+class ZabbixSettings(models.Model):
+    """Kết nối tới Zabbix có sẵn của công ty (một dòng duy nhất pk=1, sửa ở Monitor → Settings → Zabbix).
+    Không có Zabbix thì để tắt: mọi phần Zabbix (kéo problem, import, đồng bộ host) đứng yên.
+    Token lưu MÃ HOÁ (crypto.encrypt, khoá MON_CRED_KEY), chỉ ghi được, không bao giờ hiện lại."""
+    enabled = models.BooleanField('enabled', default=False,
+                                  help_text='Tắt = NetBox không gọi Zabbix (không kéo problem, không import)')
+    url = models.CharField('API URL', max_length=300, blank=True,
+                           help_text='vd http://zabbix.congty.local/api_jsonrpc.php hoặc http://<IP>/zabbix/'
+                                     'api_jsonrpc.php (thiếu đuôi api_jsonrpc.php thì tự thêm)')
+    web_url = models.CharField('web URL', max_length=300, blank=True,
+                               help_text='Link "Open in Zabbix". Để trống = API URL bỏ đuôi /api_jsonrpc.php')
+    token = models.TextField('API token', blank=True)              # mã hoá (crypto.encrypt)
+    verify_tls = models.BooleanField('verify TLS certificate', default=True,
+                                     help_text='Tắt khi Zabbix dùng HTTPS chứng chỉ tự ký')
+    timeout = models.PositiveSmallIntegerField('timeout (s)', default=20)
+    pull_problems = models.BooleanField('pull problems', default=True,
+                                        help_text='HealthCheck mỗi phút kéo problem đang mở của Zabbix thành Problem '
+                                                  'trong NetBox; Ack trong NetBox gửi ngược sang Zabbix')
+    last_test = models.DateTimeField('last test', null=True, blank=True, editable=False)
+    last_version = models.CharField('Zabbix version', max_length=30, blank=True, editable=False)
+    last_error = models.TextField('last error', blank=True, editable=False)
+    updated = models.DateTimeField('updated', auto_now=True)
+    updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name='+', editable=False)
+
+    class Meta:
+        verbose_name = 'Zabbix settings'
+        verbose_name_plural = 'Zabbix settings'
+
+    def __str__(self):
+        return 'Zabbix connection'
+
+    def get_absolute_url(self):
+        return reverse('plugins:netbox_monitor:zabbix_settings')
+
+    @classmethod
+    def load(cls):
+        obj = cls.objects.filter(pk=1).first()
+        return obj if obj is not None else cls(pk=1)
+
+    def save(self, *args, **kwargs):
+        from .crypto import encrypt
+        self.token = encrypt(self.token)
+        super().save(*args, **kwargs)
+
+    def get_token(self):
+        from .crypto import decrypt
+        return decrypt(self.token)

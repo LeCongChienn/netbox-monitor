@@ -30,7 +30,8 @@ Lần đầu mở `http://<IP>:8888` → trang **Initial setup**: tự đặt t�
 ## Sau khi cài
 | Việc | Ở đâu |
 |---|---|
-| Email cảnh báo, Zabbix API token, Telegram | bỏ comment trong `06-netbox/.env` → `cd 06-netbox && docker compose up -d` |
+| Email cảnh báo, Telegram | bỏ comment trong `06-netbox/.env` → `cd 06-netbox && docker compose up -d` |
+| Kết nối Zabbix có sẵn (tuỳ chọn) | trên web: **Monitor → Settings → Zabbix** (URL + API token chỉ đọc) → Import hosts from Zabbix |
 | Truy cập bằng tên `netbox.lab.internal` | trỏ DNS / file hosts máy client về IP máy này, mở `http://netbox.lab.internal:8888` (repo không kèm DNS nội bộ và reverse proxy) |
 | Khoá SSH giám sát agentless | Monitor → Settings → Credentials (SSH): hiện khoá công khai + lệnh mẫu cho máy đích |
 | Kiểm tra bảo mật sau mỗi lần sửa | `bash security/check.sh` rồi `bash security/check.sh --update` |

@@ -29,8 +29,11 @@ SCANS = (
      'Một lần chạy: máy đã có trong NetBox được cập nhật thông tin (SSH: OS, CPU/RAM/disk, interface, MAC, IP; '
      'SNMP: interface, tốc độ, serial). IP mới không tự tạo máy mà vào trang Review: "Ours" khi đăng nhập được bằng '
      'SSH key / SNMP v3 của mình hoặc nằm trong IP Range tag managed, còn lại "Unknown". Máy External bị bỏ qua.'),
+    ('zabbix-import', 'zabbix_import.py', 'ZabbixImport', 'Zabbix import', 'mdi-database-import',
+     'Nhập host từ Zabbix có sẵn (chỉ đọc): Device / VM, IP, interface, MAC, hãng / model / serial, OS, CPU / RAM / '
+     'disk, hàng xóm LLDP -> cable, rồi dựng Network map theo site. Cấu hình kết nối ở Monitor → Settings → Zabbix.'),
     ('zabbix', 'zabbix_sync.py', 'ZabbixSync', 'Zabbix host sync', 'mdi-alpha-z-box',
-     'Tạo / cập nhật host trên Zabbix cho Device/VM gắn tag "zabbix". Cần ZABBIX_API_TOKEN.'),
+     'Chiều ngược lại: tạo / cập nhật host trên Zabbix cho Device/VM gắn tag "zabbix" (cần token có quyền ghi).'),
     ('health', 'health_check.py', 'HealthCheck', 'Health check now', 'mdi-heart-pulse',
      'Thu thập số liệu giám sát ngay (bình thường tự chạy mỗi phút, không cần bấm).'),
 )

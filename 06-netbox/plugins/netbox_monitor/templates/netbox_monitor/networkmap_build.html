@@ -1,0 +1,33 @@
+{% extends 'generic/_base.html' %}
+{# Dựng Network map từ device + cable đang có trong NetBox (views.NetworkMapBuildView) #}
+{% block title %}Build network map from NetBox data{% endblock %}
+{% block subtitle %}<div class="text-secondary">For sites without a map. The map draws the site's current devices and cables (from Scan, Zabbix import or added by hand) and keeps updating as data changes.</div>{% endblock %}
+{% block content %}
+<div class="alert alert-info small">
+  Map tạo theo cách này <strong>chỉ để xem</strong>: không tạo / sửa / xoá thiết bị nào. Chưa có toạ độ thì bản đồ tự xếp theo tầng
+  (router → firewall → core → switch → server → máy trạm); kéo thả để chỉnh, vị trí lưu trên trình duyệt. Muốn cố định bố cục cho mọi người:
+  trên map bấm <strong>Export</strong> (draw.io), chỉnh rồi <strong>Update from file</strong>.
+</div>
+<form method="post" class="card">
+  {% csrf_token %}
+  <table class="table table-hover card-table">
+    <thead><tr><th style="width:2rem"></th><th>Site</th><th class="text-end">Devices</th><th class="text-end">Cables</th></tr></thead>
+    <tbody>
+      {% for r in sites %}
+        <tr>
+          <td><input type="checkbox" class="form-check-input" name="site" value="{{ r.site.pk }}" id="s{{ r.site.pk }}"{% if r.devices %} checked{% endif %}></td>
+          <td><label for="s{{ r.site.pk }}" class="mb-0"><a href="{{ r.site.get_absolute_url }}">{{ r.site }}</a></label></td>
+          <td class="text-end">{{ r.devices }}</td>
+          <td class="text-end">{% if r.cables %}{{ r.cables }}{% else %}<span class="text-warning" title="No cables yet: run Scan (LLDP / MAC table) or Zabbix import">0</span>{% endif %}</td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="4" class="text-secondary">Every site already has a network map.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <div class="card-footer d-flex justify-content-end gap-2">
+    <a href="{{ return_url }}" class="btn btn-outline-secondary">Cancel</a>
+    <button type="submit" class="btn btn-primary"{% if not sites %} disabled{% endif %}><i class="mdi mdi-sitemap-outline"></i> Build map</button>
+  </div>
+</form>
+{% endblock %}

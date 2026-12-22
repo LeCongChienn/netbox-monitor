@@ -551,9 +551,13 @@ class HealthCheck(Script):
                 self.log_success(f"RESOLVED [{p.get_severity_display()}] {p.name} · duration {p.duration_display}", check)
 
     def pull_zabbix(self, now_dt):
-        """Problem từ Zabbix (nếu đã đặt ZABBIX_API_TOKEN) -> Problem của NetBox, theo bảo trì của NetBox."""
-        if not os.environ.get("ZABBIX_API_TOKEN"):
-            self.log_info("Zabbix integration not configured (ZABBIX_API_TOKEN not set) · skipped")
+        """Problem từ Zabbix (nếu đã cấu hình ở Monitor → Settings → Zabbix) -> Problem của NetBox, theo bảo trì."""
+        cfg = zabbix.config()
+        if not cfg["enabled"]:
+            self.log_info("Zabbix integration not configured (Monitor → Settings → Zabbix) · skipped")
+            return
+        if not cfg["pull_problems"]:
+            self.log_info("Zabbix: pulling problems is turned off · skipped")
             return
         events = zabbix.pull_problems(now_dt, self.engine.log)
         n_open = Problem.objects.filter(item_key__startswith="zabbix:", resolved__isnull=True).count()
