@@ -44,6 +44,39 @@ echo @@dmi; for f in sys_vendor product_name product_serial; do echo "$f|$(cat /
 echo @@temp; for z in /sys/class/thermal/thermal_zone*; do echo "$(cat $z/type 2>/dev/null)|$(cat $z/temp 2>/dev/null)"; done
 echo @@end
 """
+# Phần thêm chỉ dùng khi Scan (không chạy mỗi phút trong HealthCheck), vẫn CHỈ ĐỌC:
+#   lldp  : hàng xóm LLDP (lldpd) -> cable          virsh : VM KVM / libvirt (kết nối read-only)
+#   pvevm / pvecl : VM + cụm Proxmox VE (pvesh, cần quyền đọc)   esxi : VM trên ESXi (vim-cmd)
+EXTRA = r"""echo @@lldp; command -v lldpctl >/dev/null 2>&1 && lldpctl -f keyvalue 2>/dev/null
+echo @@virsh; if command -v virsh >/dev/null 2>&1; then for d in $(virsh -r -c qemu:///system list --all --name 2>/dev/null); do echo "$d|$(virsh -r -c qemu:///system domstate "$d" 2>/dev/null | head -1)|$(virsh -r -c qemu:///system dominfo "$d" 2>/dev/null | awk -F: '/^CPU\(s\)/{gsub(/ /,"",$2);c=$2}/^Max memory/{gsub(/[^0-9]/,"",$2);m=$2}END{print c"|"m}')"; done; fi
+echo @@pvevm; command -v pvesh >/dev/null 2>&1 && pvesh get /cluster/resources --type vm --output-format json 2>/dev/null
+echo @@pvecl; command -v pvesh >/dev/null 2>&1 && pvesh get /cluster/status --output-format json 2>/dev/null
+echo @@esxi; command -v vim-cmd >/dev/null 2>&1 && vim-cmd vmsvc/getallvms 2>/dev/null
+echo @@cpu; grep -m1 -E '^(model name|Hardware|cpu model)' /proc/cpuinfo 2>/dev/null; grep -c ^processor /proc/cpuinfo
+echo @@blk; lsblk -dnbo NAME,SIZE,TYPE,MODEL,SERIAL -P 2>/dev/null
+"""
+# Windows (OpenSSH for Windows): một script PowerShell CHỈ ĐỌC (CIM), in JSON giữa @@win và @@end.
+# Chạy qua -EncodedCommand nên không phụ thuộc shell mặc định (cmd / PowerShell) và không lo thoát ký tự.
+WIN_SCRIPT = r"""$ErrorActionPreference='SilentlyContinue'
+$cs=Get-CimInstance Win32_ComputerSystem; $bios=Get-CimInstance Win32_BIOS; $os=Get-CimInstance Win32_OperatingSystem
+$bb=Get-CimInstance Win32_BaseBoard; $cpu=@(Get-CimInstance Win32_Processor)
+$cfg=@(Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=True')
+$up=$null; try{$up=[int]((Get-Date)-$os.LastBootUpTime).TotalSeconds}catch{}
+$o=[ordered]@{
+ host=$env:COMPUTERNAME; domain=$cs.Domain; vendor=$cs.Manufacturer; model=$cs.Model; serial=$bios.SerialNumber
+ board=(($bb.Manufacturer,$bb.Product) -join ' '); bios=$bios.SMBIOSBIOSVersion
+ os=$os.Caption; osver=$os.Version; uptime=$up
+ cpu=@($cpu|%{[ordered]@{name=$_.Name;cores=$_.NumberOfCores;threads=$_.NumberOfLogicalProcessors;load=$_.LoadPercentage}})
+ mem_kb=$os.TotalVisibleMemorySize; free_kb=$os.FreePhysicalMemory
+ ram=@(Get-CimInstance Win32_PhysicalMemory|%{[ordered]@{slot=$_.DeviceLocator;size=$_.Capacity;vendor=$_.Manufacturer;part=$_.PartNumber;serial=$_.SerialNumber;speed=$_.Speed}})
+ vol=@(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3'|%{[ordered]@{id=$_.DeviceID;size=$_.Size;free=$_.FreeSpace}})
+ drives=@(Get-CimInstance Win32_DiskDrive|%{[ordered]@{model=$_.Model;serial=$_.SerialNumber;size=$_.Size;bus=$_.InterfaceType}})
+ nics=@(Get-CimInstance Win32_NetworkAdapter -Filter 'PhysicalAdapter=True'|%{$n=$_;$c=$cfg|?{$_.Index -eq $n.Index}|Select -First 1
+  [ordered]@{name=$n.NetConnectionID;descr=$n.Name;mac=$n.MACAddress;speed=$n.Speed;status=$n.NetConnectionStatus;ip=@($c.IPAddress);mask=@($c.IPSubnet)}})
+}
+'@@win'; $o|ConvertTo-Json -Depth 5 -Compress; '@@end'"""
+WIN_COMMAND = 'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' + \
+    base64.b64encode(WIN_SCRIPT.encode('utf-16-le')).decode()
 FS_SKIP = {'tmpfs', 'devtmpfs', 'squashfs', 'overlay', 'proc', 'sysfs', 'cgroup', 'cgroup2', 'efivarfs', 'nsfs',
            'fuse.lxcfs', 'ramfs', 'autofs', 'tracefs', 'debugfs', '9p', 'drvfs'}
 IF_SKIP = re.compile(r'^(lo|veth.*|docker\d+|br-[0-9a-f]+|virbr\d+-nic|cali.*|flannel.*|cni\d+|tunl\d+)$')
@@ -76,7 +109,7 @@ def _load_pkey(spec):
     raise ValueError('unsupported or encrypted private key (wrong passphrase?)')
 
 
-def run(address, spec, known=None):
+def run(address, spec, known=None, extra=False):
     """Kết nối, kiểm host key, xác thực, chạy COMMAND.
     known = {'key_type':..., 'public_key': base64} hoặc None (máy mới).
     Trả về dict: ok, output, error, hostkey {key_type, public_key, fingerprint}, mismatch (fingerprint khoá lạ)."""
@@ -106,7 +139,9 @@ def run(address, spec, known=None):
             raise paramiko.AuthenticationException('authentication failed')
         chan = transport.open_session(timeout=timeout)
         chan.settimeout(timeout + 5)
-        chan.exec_command(COMMAND)
+        res['windows'] = 'windows' in (transport.remote_version or '').lower()
+        chan.exec_command(WIN_COMMAND if res['windows'] else
+                          COMMAND.replace('echo @@end', EXTRA + 'echo @@end') if extra else COMMAND)
         out = bytearray()
         while True:
             chunk = chan.recv(65536)
@@ -244,8 +279,176 @@ def parse(text, disk_exclude=None):
         t = _int(val)
         if name and t and t > 0:
             d['temps'][name] = t / 1000
+    inv['lldp'] = parse_lldpctl(s.get('lldp', []))
+    inv['virt'] = parse_virt(s)
+    inv['components'] = linux_components(s, d)
     d['inventory'] = inv
     return d
+
+
+JUNK_HW = re.compile(r'^(To be filled.*|Default string|None|Not Specified|System Serial Number|0+|Unknown|'
+                     r'SerNum\d*|Base Board.*|O\.E\.M\.|Chassis Serial.*)$', re.I)
+
+
+def _clean(v):
+    v = str(v or '').strip()
+    return '' if not v or JUNK_HW.match(v) else v
+
+
+def _gb(n, binary=False):
+    """Byte -> chuỗi dung lượng: ổ đĩa theo hệ 10 (512 GB như nhãn hãng), RAM theo hệ 2 (thanh 8 GB = 8 GiB)."""
+    try:
+        n = int(n)
+    except (TypeError, ValueError):
+        return ''
+    unit = 1024 ** 3 if binary else 1e9
+    return f'{n / (unit * (1024 if binary else 1000)):.1f} TB' if n >= unit * 1000 else f'{round(n / unit)} GB'
+
+
+def linux_components(s, d):
+    """CPU + ổ đĩa vật lý (lsblk) -> [{'name', 'kind', 'model', 'serial', 'vendor', 'descr'}]."""
+    out = []
+    cpu = s.get('cpu', [])
+    if cpu and ':' in cpu[0]:
+        out.append({'name': 'CPU', 'kind': 'cpu', 'model': cpu[0].split(':', 1)[1].strip(), 'serial': '',
+                    'vendor': '', 'descr': f"{_int(cpu[-1], '?')} threads"})
+    if d.get('mem_mb'):
+        out.append({'name': 'RAM', 'kind': 'memory', 'model': '', 'serial': '', 'vendor': '',
+                    'descr': f"{round(d['mem_mb'] / 1024)} GB"})
+    for line in s.get('blk', []):
+        kv = dict(re.findall(r'(\w+)="([^"]*)"', line))
+        if kv.get('TYPE') != 'disk' or re.match(r'^(loop|ram|zram|sr|fd)', kv.get('NAME', '')):
+            continue
+        out.append({'name': f"Disk {kv.get('NAME')}", 'kind': 'disk', 'model': _clean(kv.get('MODEL')),
+                    'serial': _clean(kv.get('SERIAL')), 'vendor': '', 'descr': _gb(kv.get('SIZE'))})
+    return out
+
+
+def _cidr(ip, mask):
+    import ipaddress
+    try:
+        if ':' in ip:
+            if ip.lower().startswith('fe80'):
+                return ''
+            return f'{ip}/{int(mask)}' if str(mask).isdigit() else f'{ip}/64'
+        return str(ipaddress.ip_interface(f'{ip}/{mask}'))
+    except ValueError:
+        return ''
+
+
+def parse_windows(text):
+    """JSON của WIN_SCRIPT -> cùng cấu trúc với parse() (để inventory.apply / HealthCheck dùng chung)."""
+    import json
+    raw = text.split('@@win', 1)[1].split('@@end', 1)[0].strip()
+    w = json.loads(raw)
+    lst = lambda v: v if isinstance(v, list) else ([] if v is None else [v])
+    mem_kb, free_kb = _int(w.get('mem_kb')), _int(w.get('free_kb'))
+    cpus = lst(w.get('cpu'))
+    loads = [c.get('load') for c in cpus if c.get('load') is not None]
+    d = {'uptime': w.get('uptime'), 'cpu': round(sum(loads) / len(loads)) if loads else None,
+         'mem': round((mem_kb - free_kb) * 100 / mem_kb) if mem_kb and free_kb is not None else None,
+         'disk': None, 'disks': {}, 'ifaces': {}, 'temps': {}, 'fans': {},
+         'ncpu': sum(_int(c.get('threads'), 0) for c in cpus) or None,
+         'mem_mb': round(mem_kb / 1024) if mem_kb else None, 'disk_mb': None}
+    sizes = {}
+    for v in lst(w.get('vol')):
+        size, free = _int(v.get('size'), 0), _int(v.get('free'), 0)
+        if size:
+            d['disks'][v.get('id')] = round((size - free) * 100 / size)
+            sizes[v.get('id')] = round(size / 1048576)
+    if d['disks']:
+        d['disk'] = d['disks'].get('C:', max(d['disks'].values()))
+        d['disk_mb'] = sizes.get('C:', max(sizes.values()))
+    inv = {'hostname': w.get('host') or '', 'os_id': 'windows', 'os_name': w.get('os') or '',
+           'kernel': w.get('osver') or '', 'vendor': _clean(w.get('vendor')), 'model': _clean(w.get('model')),
+           'serial': _clean(w.get('serial')), 'domain': w.get('domain') or '', 'interfaces': {}, 'lldp': [],
+           'virt': None}
+    for n in lst(w.get('nics')):
+        name = (n.get('name') or n.get('descr') or '').strip()
+        if not name:
+            continue
+        speed = _int(n.get('speed'))
+        speed = round(speed / 1e6) if speed and speed < 10 ** 12 else None     # bps -> Mbps
+        up = n.get('status') == 2
+        ips = [c for c in (_cidr(ip, m) for ip, m in zip(lst(n.get('ip')), lst(n.get('mask')))) if c]
+        inv['interfaces'][name[:64]] = {'mac': (n.get('mac') or '').upper(), 'mtu': None, 'physical': True,
+                                        'enabled': up, 'speed': speed, 'ips': ips, 'descr': n.get('descr') or ''}
+        d['ifaces'][name.lower()] = {'status': 'up' if up else 'down', 'speed': speed, 'in': None, 'out': None,
+                                     'err': None}
+    comps = []
+    for i, c in enumerate(cpus):
+        comps.append({'name': f'CPU {i}' if len(cpus) > 1 else 'CPU', 'kind': 'cpu', 'model': (c.get('name') or '').strip(),
+                      'serial': '', 'vendor': '', 'descr': f"{c.get('cores')} cores / {c.get('threads')} threads"})
+    for r in lst(w.get('ram')):
+        comps.append({'name': f"RAM {r.get('slot') or ''}".strip(), 'kind': 'memory', 'model': _clean(r.get('part')),
+                      'serial': _clean(r.get('serial')), 'vendor': _clean(r.get('vendor')),
+                      'descr': ' '.join(x for x in (_gb(r.get('size'), True), r.get('speed') and f"{r['speed']} MHz") if x)})
+    for i, dr in enumerate(lst(w.get('drives'))):
+        comps.append({'name': f'Disk {i}', 'kind': 'disk', 'model': _clean(dr.get('model')),
+                      'serial': _clean(dr.get('serial')), 'vendor': '',
+                      'descr': ' '.join(x for x in (_gb(dr.get('size')), dr.get('bus') or '') if x)})
+    if _clean(w.get('board')):
+        comps.append({'name': 'Mainboard', 'kind': 'board', 'model': _clean(w.get('board')), 'serial': '', 'vendor': '',
+                      'descr': f"BIOS {w.get('bios') or ''}".strip()})
+    inv['components'] = comps
+    d['inventory'] = inv
+    return d
+
+
+def parse_lldpctl(lines):
+    """lldpctl -f keyvalue -> [{'local', 'name', 'port', 'port_descr', 'mgmt_ip', 'proto'}]."""
+    by = {}
+    for line in lines:
+        key, _, val = line.partition('=')
+        p = key.split('.')
+        if len(p) < 4 or p[0] != 'lldp':
+            continue
+        by.setdefault(p[1], {})['.'.join(p[2:])] = val.strip()
+    out = []
+    for local, kv in by.items():
+        port = kv.get('port.ifname') or kv.get('port.local') or kv.get('port.descr') or kv.get('port.mac') or ''
+        name = kv.get('chassis.name') or ''
+        if name or kv.get('chassis.mgmt-ip'):
+            out.append({'local': local, 'name': name, 'port': port, 'port_descr': kv.get('port.descr', ''),
+                        'mgmt_ip': kv.get('chassis.mgmt-ip', '').split(',')[0], 'proto': 'lldp'})
+    return out
+
+
+def parse_virt(s):
+    """Máy ảo hoá: Proxmox (pvesh JSON) > ESXi (vim-cmd) > KVM/libvirt (virsh). None = không phải máy ảo hoá."""
+    import json
+
+    def js(name):
+        text = '\n'.join(s.get(name, [])).strip()
+        try:
+            return json.loads(text) if text.startswith('[') else None
+        except ValueError:
+            return None
+    pve, pvecl = js('pvevm'), js('pvecl')
+    if pve is not None or pvecl is not None:
+        cl = next((x for x in pvecl or [] if x.get('type') == 'cluster'), {})
+        vms = [{'name': str(v.get('name') or f"vm{v.get('vmid')}"), 'status': 'active' if v.get('status') == 'running'
+                else 'offline', 'vcpus': v.get('maxcpu'), 'memory_mb': round((v.get('maxmem') or 0) / 1048576) or None,
+                'node': v.get('node', ''), 'type': v.get('type', '')} for v in pve or [] if v.get('template') != 1]
+        return {'kind': 'proxmox', 'cluster': cl.get('name', ''),
+                'nodes': [x.get('name') for x in pvecl or [] if x.get('type') == 'node'], 'vms': vms}
+    esxi = [ln for ln in s.get('esxi', []) if re.match(r'^\d+\s', ln)]
+    if esxi:
+        vms = []
+        for ln in esxi:
+            cols = re.split(r'\s{2,}', ln.strip())
+            if len(cols) >= 2:
+                vms.append({'name': cols[1], 'status': '', 'vcpus': None, 'memory_mb': None, 'node': ''})
+        return {'kind': 'esxi', 'cluster': '', 'nodes': [], 'vms': vms}
+    kvm = []
+    for ln in s.get('virsh', []):
+        p = ln.split('|')
+        if len(p) >= 4 and p[0]:
+            kvm.append({'name': p[0], 'status': 'active' if p[1].strip() == 'running' else 'offline',
+                        'vcpus': _int(p[2]), 'memory_mb': round(_int(p[3], 0) / 1024) or None, 'node': ''})
+    if kvm:
+        return {'kind': 'kvm', 'cluster': '', 'nodes': [], 'vms': kvm}
+    return None
 
 
 def host_key(address, port=22, timeout=5):
@@ -270,13 +473,13 @@ def host_key(address, port=22, timeout=5):
             sock.close()
 
 
-def poll(address, spec, known=None, disk_exclude=None):
-    """run() + parse(): {'data': dict | None, 'error', 'hostkey', 'mismatch'}."""
-    r = run(address, spec, known)
+def poll(address, spec, known=None, disk_exclude=None, extra=False):
+    """run() + parse(): {'data': dict | None, 'error', 'hostkey', 'mismatch'}. extra=True: thêm LLDP + máy ảo (Scan)."""
+    r = run(address, spec, known, extra)
     data = None
     if r['ok']:
         try:
-            data = parse(r['output'], disk_exclude)
+            data = parse_windows(r['output']) if '@@win' in r['output'] else parse(r['output'], disk_exclude)
         except Exception as exc:                 # dữ liệu lạ: báo lỗi, không làm hỏng cả lượt HealthCheck
             r['error'] = f'cannot parse output: {exc}'[:200]
     return {'data': data, 'error': r['error'], 'hostkey': r['hostkey'], 'mismatch': r['mismatch']}

@@ -20,7 +20,7 @@ from types import SimpleNamespace
 from django.db import transaction
 from django.utils import timezone
 
-from dcim.models import Device, DeviceRole, DeviceType, Interface, Manufacturer, Platform, Site
+from dcim.models import Device, DeviceRole, DeviceType, Interface, MACAddress, Manufacturer, Platform, Site
 from extras.models import Tag
 from ipam.models import IPAddress, IPRange
 from virtualization.models import VirtualMachine, VMInterface
@@ -80,6 +80,11 @@ class RangeMarks:
 # ----------------------------------------------------------------------------- mô tả / gợi ý
 def describe(r):
     bits = []
+    ident = r.get('ident') or {}
+    if ident.get('name') or ident.get('kind'):
+        bits.append(' '.join(x for x in (ident.get('name'), ident.get('kind') and f"({ident['kind']})") if x))
+    if ident.get('mac'):
+        bits.append(f"MAC {ident['mac']}")
     if r.get('dns'):
         bits.append(f"DNS {r['dns']}")
     if r.get('snmp'):
@@ -90,6 +95,10 @@ def describe(r):
         bits.append(r['ssh_banner'][:60])
     if r.get('ports'):
         bits.append(f"ports {', '.join(map(str, r['ports']))}")
+    acc = [k for k in ('redfish', 'ipmi', 'vmware', 'proxmox', 'winrm', 'web', 'rdp', 'smb')
+           if (r.get('access') or {}).get(k)]
+    if acc:
+        bits.append('access ' + ', '.join(acc))
     if r.get('ping'):
         bits.append(f"ping {r['rtt']:.1f} ms" if r.get('rtt') is not None else 'ping')
     return ' · '.join(bits) or 'alive'
@@ -103,7 +112,7 @@ def guess_platform(r):
     text = (r.get('snmp') or {}).get('sysDescr') or ' '.join(
         filter(None, [inv.get('os_id'), inv.get('os_name')])) or r.get('ssh_banner', '')
     ports = set(r.get('ports') or [])
-    if not text and WINDOWS_PORTS & ports:
+    if not text and (WINDOWS_PORTS & ports or (r.get('ident') or {}).get('kind') == 'Windows'):
         text = 'windows'
     for rx, keys in PLATFORM_HINTS:
         if rx.search(text):
@@ -121,8 +130,8 @@ def guess_platform(r):
 
 def host_name(r):
     ssh_host = ((r.get('ssh') or {}).get('inventory') or {}).get('hostname', '')
-    name = ((r.get('snmp') or {}).get('sysName') or ssh_host.split('.')[0] or (r.get('dns') or '').split('.')[0]
-            or f"host-{r['ip'].replace('.', '-')}")
+    name = ((r.get('snmp') or {}).get('sysName') or ssh_host.split('.')[0] or (r.get('ident') or {}).get('name')
+            or (r.get('dns') or '').split('.')[0] or f"host-{r['ip'].replace('.', '-')}")
     return re.sub(r'[^\w.\-]', '-', name)[:64]
 
 
@@ -221,9 +230,11 @@ def create_host(cand, kind=None, cluster=None, site=None, monitor=False, log=Non
     now = timezone.now()
     discovered = _tag(TAG_DISCOVERED, desc='Tạo tự động bởi Scan')
     role, _ = DeviceRole.objects.get_or_create(slug='discovered', defaults={
-        'name': 'Discovered (unclassified)', 'color': '2196f3', 'vm_role': True,
+        'name': 'Discovered (unclassified)', 'color': 'ffc107', 'vm_role': True,
         'description': 'Máy do Scan tạo, cần phân loại lại'})
     platform = guess_platform(r)
+    if platform is None and (r.get('ident') or {}).get('kind') == 'Windows':
+        platform, _ = Platform.objects.get_or_create(slug='windows', defaults={'name': 'Windows'})
     common = dict(name=name, role=role, platform=platform, status='active', description=describe(r)[:200],
                   comments=f'Tạo bởi Scan, duyệt ngày {now:%Y-%m-%d %H:%M}'
                            + (f' (dải {r.get("net") or prefix.prefix})' if prefix is not None or r.get('net') else '')
@@ -248,6 +259,14 @@ def create_host(cand, kind=None, cluster=None, site=None, monitor=False, log=Non
                                                                                        type='other')
     itf.full_clean()
     itf.save()
+    mac = (r.get('ident') or {}).get('mac')
+    if mac:
+        m = MACAddress(mac_address=mac, assigned_object=itf)
+        m.full_clean()
+        m.save()
+        itf.snapshot()
+        itf.primary_mac_address = m
+        itf.save()
     if ip is None:
         plen = prefix.prefix.prefixlen if prefix is not None else (r.get('plen') or 32)
         dns = r.get('dns') or ''

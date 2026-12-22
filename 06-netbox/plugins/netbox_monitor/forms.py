@@ -494,6 +494,8 @@ class MapFileField(forms.FileField):
 class NetworkMapImportForm(forms.Form):
     """Nhập sơ đồ lần đầu -> map mới gắn với một site."""
     file = MapFileField()
+    page = forms.CharField(max_length=100, required=False, label='Page',
+                           help_text='File draw.io nhiều trang: số thứ tự (1, 2...) hoặc tên trang. Bỏ trống = trang đầu')
     name = forms.CharField(max_length=100, required=False, label='Map name',
                            help_text='Bỏ trống = theo tên site')
     site = forms.ModelChoiceField(queryset=Site.objects.filter(network_map__isnull=True), required=False,
@@ -505,7 +507,7 @@ class NetworkMapImportForm(forms.Form):
     comment = forms.CharField(max_length=200, required=False, label='Comment')
 
     fieldsets = (
-        FieldSet('file', 'name', name='Diagram'),
+        FieldSet('file', 'page', 'name', name='Diagram'),
         FieldSet('site', 'new_site', name='Site'),
         FieldSet('status', 'comment', name='Options'),
     )
@@ -520,7 +522,7 @@ class NetworkMapImportForm(forms.Form):
             self.fields['new_site'].label = 'New site'
             self.fields['new_site'].help_text = ('NetBox đã có network map: sơ đồ mới được tạo thành một site mới. '
                                                  'Muốn sửa map đang có thì dùng "Update from file" trên trang map đó')
-            self.fieldsets = (FieldSet('file', 'name', name='Diagram'), FieldSet('new_site', name='Site'),
+            self.fieldsets = (FieldSet('file', 'page', 'name', name='Diagram'), FieldSet('new_site', name='Site'),
                               FieldSet('status', 'comment', name='Options'))
 
     def clean(self):
@@ -542,11 +544,13 @@ class NetworkMapImportForm(forms.Form):
 
 class NetworkMapUpdateForm(forms.Form):
     file = MapFileField()
+    page = forms.CharField(max_length=100, required=False, label='Page',
+                           help_text='File draw.io nhiều trang: số thứ tự (1, 2...) hoặc tên trang. Bỏ trống = trang đầu')
     status = forms.ChoiceField(choices=(('active', 'Active'), ('planned', 'Planned'), ('staged', 'Staged')),
                                initial='active', label='Status of new devices')
     comment = forms.CharField(max_length=200, required=False, label='Comment',
                               help_text='vd. "Thêm switch tầng 3"')
-    fieldsets = (FieldSet('file', 'status', 'comment', name='Update from file'),)
+    fieldsets = (FieldSet('file', 'page', 'status', 'comment', name='Update from file'),)
 
 
 class CoverageBulkForm(forms.Form):

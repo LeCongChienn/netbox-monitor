@@ -1,4 +1,5 @@
 """Báo cáo SLA (tỉ lệ khả dụng) và dữ liệu bản đồ mạng (topology từ cable / cluster của NetBox)."""
+import re
 from collections import defaultdict
 from datetime import timedelta
 
@@ -91,10 +92,44 @@ def _node_id(obj):
     return f"{obj._meta.model_name}-{obj.pk}"
 
 
+# Icon trên bản đồ. Thứ tự chọn: tag "icon-<tên>" > tên / model gợi ý thiết bị đặc biệt (WAF, diode...) > slug role
+# > đoán từ tên role / model / tên thiết bị. Đổi icon: gắn tag icon-router, icon-waf...; đổi màu: màu của Device role.
+MAP_ICONS = ('router', 'switch', 'firewall', 'waf', 'load-balancer', 'server', 'storage', 'access-point', 'cloud',
+             'workstation', 'diode', 'phone', 'camera', 'printer', 'network-device')
+ICON_SPECIAL = [(icon, re.compile(rx, re.I)) for icon, rx in (
+    ('diode', r'diode|one.?way'),
+    ('waf', r'\bwaf\d*\b|web.?app\w*.?firewall'),
+    ('phone', r'\bphone\b|\bip.?phone|\bvoip'),
+    ('camera', r'camera|\bcam\d*\b|\bnvr\b|\bcctv'),
+    ('printer', r'printer|\bprint\b'),
+)]
+ICON_COLOR = {'router': '3f51b5', 'switch': '2196f3', 'firewall': 'f44336', 'waf': 'e65100', 'load-balancer': '9c27b0',
+              'server': '4caf50', 'storage': '795548', 'access-point': '00bcd4', 'cloud': '607d8b',
+              'workstation': '78909c', 'diode': '00897b', 'phone': '5c6bc0', 'camera': '546e7a', 'printer': '8d6e63',
+              'network-device': '9e9e9e'}
+
+
+def device_icon(d):
+    from .netmap_formats import guess_role
+    for t in d.tags.all():
+        if t.slug.startswith('icon-') and t.slug[5:] in MAP_ICONS:
+            return t.slug[5:]
+    model = d.device_type.model if d.device_type_id else ''
+    for icon, rx in ICON_SPECIAL:
+        if rx.search(d.name or '') or rx.search(model):
+            return icon
+    slug = d.role.slug if d.role_id else ''
+    if slug in MAP_ICONS and slug != 'network-device':
+        return slug
+    guess = guess_role(str(d.role or ''), model, d.name or '')
+    return guess if guess in MAP_ICONS else 'network-device'
+
+
 def topology(site_id=None, include_unmonitored=False):
     """Nút = Device / VM / Cluster; cạnh = cable giữa interface của 2 device, VM -> device chạy nó / cluster,
     cluster -> device thuộc cluster. Màu theo custom field mon_status / mon_link."""
-    devs = Device.objects.select_related('site', 'role', 'cluster').prefetch_related('tags')
+    devs = Device.objects.select_related('site', 'role', 'cluster', 'device_type', 'device_type__manufacturer',
+                                         'platform', 'primary_ip4', 'primary_ip6').prefetch_related('tags')
     vms = VirtualMachine.objects.select_related('site', 'cluster', 'device').prefetch_related('tags')
     if site_id:
         devs = devs.filter(site_id=site_id)
@@ -120,7 +155,14 @@ def topology(site_id=None, include_unmonitored=False):
         return nid
 
     for d in devs:
-        add(d, 'device', extra={'role': str(d.role or '')})
+        icon = device_icon(d)
+        ip = d.primary_ip4 or d.primary_ip6
+        dtype = '' if not d.device_type_id or d.device_type.slug == 'imported-network-map' else \
+            f'{d.device_type.manufacturer} {d.device_type.model}'
+        add(d, 'device', extra={'role': str(d.role or ''), 'icon': icon,
+                                'rcolor': '#' + ((d.role.color if d.role_id else '') or ICON_COLOR[icon]),
+                                'ip': str(ip.address.ip) if ip else '', 'type': dtype,
+                                'platform': str(d.platform or ''), 'description': d.description or ''})
     for v in vms:
         add(v, 'container' if (v.custom_field_data or {}).get('mon_method') == 'docker' else 'vm')
 
@@ -133,7 +175,9 @@ def topology(site_id=None, include_unmonitored=False):
         if a and b and a[0].device_id in dev_ids and b[0].device_id in dev_ids:
             link = (cable.custom_field_data or {}).get('mon_link') or 'unknown'
             edges.append({'source': f'device-{a[0].device_id}', 'target': f'device-{b[0].device_id}',
-                          'status': link, 'label': f'{a[0].name} ↔ {b[0].name}', 'url': cable.get_absolute_url()})
+                          'status': link, 'label': f'{a[0].name} ↔ {b[0].name}', 'url': cable.get_absolute_url(),
+                          'a_if': a[0].name, 'b_if': b[0].name, 'kind': cable.label or '',
+                          'ccolor': f'#{cable.color}' if cable.color else ''})
 
     # VM -> device chạy nó; không có thì -> cluster (cluster -> các device thuộc cluster)
     clusters = {}

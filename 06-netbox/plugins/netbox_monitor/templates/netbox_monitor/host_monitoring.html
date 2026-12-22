@@ -150,26 +150,7 @@
       </ul>
     </div>
 
-    <div class="card mb-3">
-      <h2 class="card-header">
-        Effective triggers ({{ triggers|length }})
-        <div class="card-actions">
-          {% if perms.netbox_monitor.add_trigger %}<a href="{% url 'plugins:netbox_monitor:trigger_add' %}?{{ trigger_filter }}&return_url={{ request.path }}" title="Add a host-level trigger (overrides the template trigger with the same item key)"><i class="mdi mdi-plus-thick"></i> Host override</a>{% endif %}
-        </div>
-      </h2>
-      <table class="table table-sm card-table">
-        {% for t in triggers %}
-          <tr>
-            <td><span class="badge text-bg-{{ t.get_severity_color }}">{{ t.get_severity_display }}</span></td>
-            <td><a href="{{ t.get_absolute_url }}">{{ t.name }}</a><div class="text-secondary">{{ t.expression }}</div></td>
-            <td class="text-secondary">{% if t.template_id %}template{% else %}host{% endif %}</td>
-          </tr>
-        {% empty %}
-          <tr><td class="text-secondary">None</td></tr>
-        {% endfor %}
-      </table>
-    </div>
-
+    {# Effective triggers cố ý ẩn: trigger chỉ xem/thêm ở Monitor → Settings → Templates & triggers #}
     <div class="card mb-3">
       <h2 class="card-header">Recently resolved</h2>
       <table class="table table-sm card-table">

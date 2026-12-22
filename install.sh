@@ -8,6 +8,7 @@
 #
 # Tuỳ chọn:
 #   --ip <địa chỉ>   IP của máy này (mặc định: tự dò). Thay IP cũ 172.30.61.10 trong cấu hình DNS/proxy.
+#   --host <tên>     tên DNS người dùng mở NetBox (mặc định: hostname -f), ghi vào ALLOWED_HOSTS
 #   --all            cài thêm 10-collector; 07-zabbix, 08-dns-dhcp, 09-proxy không có trong repo -> chỉ cài nếu có thư mục
 #   --with-cron      thêm cron backup NetBox hằng ngày 02:15
 #   --no-start       chỉ tạo .env / khoá / quyền file, không build / chạy container
@@ -18,14 +19,15 @@
 set -euo pipefail
 
 OLD_IP=172.30.61.10
-IP="" ; ALL=0 ; CRON=0 ; NOSTART=0
+IP="" ; HOST="" ; ALL=0 ; CRON=0 ; NOSTART=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --ip) IP="${2:?thiếu giá trị cho --ip}"; shift 2 ;;
+        --host) HOST="${2:?thiếu giá trị cho --host}"; shift 2 ;;
         --all) ALL=1; shift ;;
         --with-cron) CRON=1; shift ;;
         --no-start) NOSTART=1; shift ;;
-        -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
         *) echo "Tham số lạ: $1 (xem --help)"; exit 2 ;;
     esac
 done
@@ -49,6 +51,9 @@ if [ -z "$IP" ]; then
 fi
 [[ "$IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "không xác định được IP (dùng --ip <địa chỉ>)"
 info "IP máy này: $IP"
+[ -n "$HOST" ] || HOST=$(hostname -f 2>/dev/null || hostname)
+[[ "$HOST" =~ ^[A-Za-z0-9.-]+$ ]] || die "tên máy không hợp lệ: $HOST (dùng --host <tên>)"
+info "Tên máy:    $HOST"
 
 # ---------------------------------------------------------------- 1. sinh .env
 rand() { openssl rand -base64 96 | tr -dc 'A-Za-z0-9' | head -c "${1:-60}"; }
@@ -61,6 +66,7 @@ make_env() {   # make_env <thư mục>: tạo <thư mục>/.env từ .env.exampl
     ( umask 077
       while IFS= read -r line || [ -n "$line" ]; do
           line=${line//__IP__/$IP}
+          line=${line//__HOST__/$HOST}
           if [[ "$line" =~ ^([A-Za-z_]+)=__GEN__$ ]]; then
               key=${BASH_REMATCH[1]}
               case "$key" in

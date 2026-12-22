@@ -25,6 +25,7 @@ class MonitorConfig(PluginConfig):
     def ready(self):
         super().ready()
         from . import views, widgets  # noqa: F401  tab Monitoring (Device/VM/Site/...) + widget dashboard
+        from . import rolecolors  # noqa: F401  Device role mới không trùng màu role khác
 
 
 config = MonitorConfig

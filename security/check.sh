@@ -33,7 +33,7 @@ if [ "${1:-}" = "--update" ]; then
 fi
 
 # ---------------------------------------------------------------------------------------------------
-section "Quyền file trên WSL"
+section "Quyền file trên máy chủ"
 for f in */.env; do
     p=$(stat -c %a "$f"); [ "$p" = 600 ] && ok "$f = 600" || fail "$f = $p (phải 600: chứa mật khẩu)"
 done
@@ -248,8 +248,12 @@ EOF
 fi
 
 # ---------------------------------------------------------------------------------------------------
-section "Cổng đang mở trên WSL"
-allowed='^(172\.30\.61\.10:53|0\.0\.0\.0:80|0\.0\.0\.0:8888|0\.0\.0\.0:8081|0\.0\.0\.0:10051|127\.0\.0\.5[34](%lo)?:53|10\.255\.255\.254:53|127\.0\.0\.1:[0-9]+|\[::1\]:[0-9]+)$'
+section "Cổng đang mở trên máy chủ"
+# Cổng SSH thật của máy (sshd -T), cấu hình sshd được kiểm ở mục SSH bên dưới
+sshp=$(sudo -n sshd -T 2>/dev/null | awk '$1=="port"{printf "%s|", $2}'); sshp=${sshp%|}; sshp=${sshp:-22}
+# Thêm cổng riêng của máy bằng biến EXTRA_ALLOWED_PORTS="9100|161" (regex, cách nhau bởi |)
+extra=${EXTRA_ALLOWED_PORTS:+|0\.0\.0\.0:(${EXTRA_ALLOWED_PORTS})}
+allowed='^(192\.168\.234\.219:53|0\.0\.0\.0:80|0\.0\.0\.0:8888|0\.0\.0\.0:8081|0\.0\.0\.0:10051|0\.0\.0\.0:('"$sshp"')'"$extra"'|127\.0\.0\.5[34](%lo)?:53|127\.0\.0\.1:[0-9]+|\[::1\]:[0-9]+)$'
 while read -r addr; do
     a=${addr/\[::\]/0.0.0.0}
     [[ "$a" =~ $allowed ]] && ok "cổng $addr (đã biết)" || warn "cổng $addr chưa có trong danh sách cho phép"

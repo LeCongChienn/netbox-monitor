@@ -1,0 +1,233 @@
+{% extends 'generic/_base.html' %}
+{% load helpers %}
+{# Clear data (clear_views.py): chọn nhóm -> Preview (chạy thử rồi huỷ) -> gõ CLEAR -> xoá + lưu bản sao; tab History & rollback #}
+
+{% block title %}Clear data{% endblock %}
+
+{% block subtitle %}
+  <div class="text-secondary">
+    Delete NetBox data by group or everything at once. Every clear keeps a full snapshot, so it can be rolled back.
+  </div>
+{% endblock %}
+
+{% block tabs %}
+  <ul class="nav nav-tabs">
+    <li class="nav-item"><a class="nav-link{% if tab == 'clear' %} active{% endif %}" href="{% url 'plugins:netbox_monitor:clear' %}">
+      <i class="mdi mdi-broom"></i> Clear</a></li>
+    <li class="nav-item"><a class="nav-link{% if tab == 'history' %} active{% endif %}" href="{% url 'plugins:netbox_monitor:clear_history' %}">
+      <i class="mdi mdi-history"></i> History &amp; rollback <span class="badge bg-blue-lt">{{ batch_count }}</span></a></li>
+  </ul>
+{% endblock %}
+
+{% block content %}
+{% if job and not job_done %}
+  <div class="alert alert-primary d-flex align-items-center gap-2" id="job-running">
+    <span class="spinner-border spinner-border-sm"></span>
+    <div><strong>{{ job.name }}</strong> is {{ job.get_status_display|lower }} on the background worker… This page refreshes by itself.
+      <a href="{{ job.get_absolute_url }}" class="ms-2">Job #{{ job.pk }}</a></div>
+  </div>
+  <script>setTimeout(function () { window.location.reload(); }, 3000);</script>
+{% elif job and job.status != 'completed' %}
+  <div class="alert alert-danger">
+    <strong>{{ job.name }}</strong> {{ job.get_status_display|lower }}: {{ job.error|default:"see the job log" }}.
+    Nothing was changed (all-or-nothing). <a href="{{ job.get_absolute_url }}">Job #{{ job.pk }}</a>
+  </div>
+{% endif %}
+{% if busy and not job %}
+  <div class="alert alert-warning"><strong>{{ busy.name }}</strong> is running (<a href="{{ busy.get_absolute_url }}">Job #{{ busy.pk }}</a>). New clears / rollbacks wait until it finishes.</div>
+{% endif %}
+{% if tab == 'clear' %}
+<div class="alert alert-info small">
+  Chọn nhóm dữ liệu rồi bấm <strong>Preview</strong>: hệ thống chạy thử và cho biết chính xác những gì sẽ bị xoá (kể cả xoá kèm theo, vd. xoá Device thì xoá luôn interface, IP, cable của nó) — chưa xoá gì.
+  Không đụng tới cấu hình giám sát (template, trigger, credential, profile, tag job, action), tag, user.
+  Đối tượng còn được dùng (vd. Site còn Device) được <strong>bỏ qua</strong>, không xoá.
+</div>
+
+<form method="get" id="clear-form">
+  <div class="card mb-3">
+    <div class="card-header d-flex align-items-center flex-wrap gap-3">
+      <div class="d-flex align-items-center gap-2">
+        <span class="text-secondary">Scope</span>
+        <select name="scope" class="form-select form-select-sm w-auto" onchange="this.form.submit()">
+          <option value="all"{% if plan.scope == 'all' %} selected{% endif %}>All objects</option>
+          <option value="discovered"{% if plan.scope == 'discovered' %} selected{% endif %}>Only created by Scan / Network map (tag discovered, scan-unverified)</option>
+        </select>
+      </div>
+      <div class="d-flex align-items-center gap-2">
+        <span class="text-secondary">Site</span>
+        <select name="site" class="form-select form-select-sm w-auto" onchange="this.form.submit()">
+          <option value="">All sites</option>
+          {% for s in sites %}<option value="{{ s.pk }}"{% if plan.site and plan.site.pk == s.pk %} selected{% endif %}>{{ s }}</option>{% endfor %}
+        </select>
+      </div>
+    </div>
+    <table class="table table-hover card-table mb-0">
+      <thead>
+        <tr>
+          <th style="width:2rem"><input type="checkbox" class="form-check-input" id="cat-all"{% if all_checked %} checked{% endif %} title="Select all"></th>
+          <th>Data</th>
+          <th>Includes</th>
+          <th class="text-end">Objects</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in rows %}
+          <tr>
+            <td><input type="checkbox" class="form-check-input cat" name="cat" value="{{ r.key }}" id="cat-{{ r.key }}"{% if r.checked %} checked{% endif %}></td>
+            <td><label for="cat-{{ r.key }}" class="fw-bold mb-0">{{ r.label }}</label></td>
+            <td class="text-secondary small">{{ r.help }}</td>
+            <td class="text-end">{% if r.count is None %}—{% elif r.count %}<span class="badge bg-blue-lt">{{ r.count }}</span>{% else %}<span class="text-secondary">0</span>{% endif %}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <div class="card-footer d-flex gap-2 justify-content-end">
+      <button type="submit" name="preview" value="1" class="btn btn-primary"><i class="mdi mdi-eye"></i> Preview selected</button>
+      <button type="submit" name="all" value="1" class="btn btn-outline-danger" title="Tick every group and preview"><i class="mdi mdi-delete-sweep"></i> Select all &amp; preview</button>
+    </div>
+  </div>
+</form>
+
+{% if result is not None %}
+  <div class="card mb-3 border-danger" id="preview-card">
+    <h2 class="card-header text-danger"><i class="mdi mdi-alert"></i>&nbsp;Preview: what will be deleted
+      {% if all_checked %}<span class="badge bg-red ms-2">ALL groups</span>{% else %}<span class="badge bg-orange ms-2">Only selected groups</span>{% endif %}</h2>
+    <div class="card-body">
+      {% if result.error %}
+        <div class="alert alert-danger mb-0">{{ result.error }}</div>
+      {% elif not result.total %}
+        <p class="mb-0 text-secondary">Nothing to delete with this selection.</p>
+      {% else %}
+        <p>Selected: <strong>{% for r in rows %}{% if r.checked %}{{ r.label }}{% if not forloop.last %}, {% endif %}{% endif %}{% endfor %}</strong>
+          · scope <strong>{% if plan.scope == 'discovered' %}created by Scan / Network map{% else %}all objects{% endif %}</strong>
+          · site <strong>{{ plan.site|default:"all" }}</strong></p>
+        {% if not all_checked %}<p class="text-success small">Not touched: {% for r in rows %}{% if not r.checked %}{{ r.label }}{% if not forloop.last %}, {% endif %}{% endif %}{% endfor %}</p>{% endif %}
+        <div class="alert alert-warning d-none" id="sel-changed">The ticked groups above changed since this preview. Click <strong>Preview selected</strong> again; <em>Clear now</em> only deletes what this preview shows.</div>
+        <table class="table table-sm w-auto">
+          <thead><tr><th>Object type</th><th class="text-end">Deleted</th></tr></thead>
+          <tbody>
+            {% for label, n in result.counts.items %}
+              <tr><td>{{ label|capfirst }}</td><td class="text-end">{{ n }}</td></tr>
+            {% endfor %}
+            <tr class="fw-bold"><td>Total</td><td class="text-end">{{ result.total }}</td></tr>
+          </tbody>
+        </table>
+        {% if result.history %}
+          <div class="alert alert-warning small">{{ result.history }} monitoring history rows are deleted too and are <strong>not</strong> restored by rollback.</div>
+        {% endif %}
+      {% endif %}
+      {% if result.skipped_count %}
+        <details class="mb-3">
+          <summary class="text-warning">{{ result.skipped_count }} object(s) skipped (still in use)</summary>
+          <ul class="small mt-2">
+            {% for name, why in result.skipped %}<li>{{ name }} — {{ why }}</li>{% endfor %}
+          </ul>
+        </details>
+      {% endif %}
+      {% if result.total and not result.error %}
+        <form method="post" action="{% url 'plugins:netbox_monitor:clear' %}" class="d-flex align-items-center flex-wrap gap-2" id="confirm-form">
+          {% csrf_token %}
+          {% for r in rows %}{% if r.checked %}<input type="hidden" name="cat" value="{{ r.key }}">{% endif %}{% endfor %}
+          <input type="hidden" name="scope" value="{{ plan.scope }}">
+          <input type="hidden" name="site" value="{{ plan.site.pk|default:'' }}">
+          <label for="confirm" class="mb-0">Type <code>{{ confirm_word }}</code> to confirm</label>
+          <input type="text" name="confirm" id="confirm" class="form-control form-control-sm w-auto" autocomplete="off" required pattern="{{ confirm_word }}">
+          <button type="submit" class="btn btn-danger"{% if busy %} disabled data-busy="1"{% endif %}><i class="mdi mdi-delete"></i> Clear now ({% if all_checked %}all{% else %}selected groups{% endif %}, {{ result.total }} objects)</button>
+          <span class="text-secondary small">A snapshot is saved: you can roll back in the History &amp; rollback tab.</span>
+        </form>
+      {% endif %}
+    </div>
+  </div>
+{% endif %}
+
+<script>
+(function () {
+  var all = document.getElementById('cat-all');
+  var boxes = document.querySelectorAll('input.cat');
+  // Đổi lựa chọn sau khi preview -> khoá nút Clear now, bắt preview lại (form xác nhận dùng nhóm của preview cũ)
+  var initial = Array.prototype.map.call(boxes, function (b) { return b.checked; }).join();
+  function sync() {
+    var changed = Array.prototype.map.call(boxes, function (b) { return b.checked; }).join() !== initial;
+    var warn = document.getElementById('sel-changed'), form = document.getElementById('confirm-form');
+    if (warn) warn.classList.toggle('d-none', !changed);
+    if (form) form.querySelectorAll('input,button').forEach(function (el) { if (el.type !== 'hidden') el.disabled = changed || el.hasAttribute('data-busy'); });
+  }
+  all.addEventListener('change', function () { boxes.forEach(function (b) { b.checked = all.checked; }); sync(); });
+  boxes.forEach(function (b) {
+    b.addEventListener('change', function () { all.checked = Array.prototype.every.call(boxes, function (x) { return x.checked; }); sync(); });
+  });
+})();
+</script>
+
+{% else %}
+{% if job_done and job.status == 'completed' and job_result %}
+  {% if job_result.error %}
+    <div class="alert alert-danger"><strong>{{ job.name }}</strong> did not change anything: {{ job_result.error }}</div>
+  {% elif job_op == 'clear' %}
+    {% if job_result.batch %}
+      <div class="alert alert-success">Deleted <strong>{{ job_result.total }}</strong> objects (Clear #{{ job_result.batch }}).{% if job_result.skipped_count %} {{ job_result.skipped_count }} object(s) skipped because they are still in use.{% endif %} Use <strong>Rollback</strong> below to restore.</div>
+    {% else %}
+      <div class="alert alert-info">Nothing was deleted{% if job_result.skipped_count %} ({{ job_result.skipped_count }} object(s) skipped because they are still in use){% endif %}.</div>
+    {% endif %}
+  {% elif job_op == 'restore' %}
+    <div class="alert alert-success">Restored <strong>{{ job_result.restored }}</strong> objects of Clear #{{ job_result.batch }}.{% if job_result.already %} {{ job_result.already }} already existed (skipped).{% endif %}
+      {% if job_result.warnings %}<ul class="mb-0 small text-warning">{% for w in job_result.warnings|slice:":20" %}<li>{{ w }}</li>{% endfor %}</ul>{% endif %}</div>
+  {% endif %}
+{% endif %}
+<div class="alert alert-info small">
+  <strong>Rollback</strong> ghi lại đúng các đối tượng đã xoá (giữ nguyên ID, nên IP, cable, tag, problem, số liệu giám sát khớp lại như cũ) và ghi changelog.
+  Không khôi phục được: lịch sử số liệu giám sát bị xoá kèm; cable mà một đầu đã được nối cable khác sau khi clear (sẽ báo).
+  <strong>Delete snapshot</strong> = bỏ bản sao, không rollback lần đó được nữa.
+</div>
+<div class="card">
+  <table class="table table-hover card-table">
+    <thead>
+      <tr><th>#</th><th>Time</th><th>User</th><th>What</th><th class="text-end">Objects</th><th>Status</th><th></th></tr>
+    </thead>
+    <tbody>
+      {% for b in batches %}
+        <tr>
+          <td>{{ b.pk }}</td>
+          <td class="text-nowrap">{{ b.created|date:"Y-m-d H:i:s" }}</td>
+          <td>{{ b.user|default:"—" }}</td>
+          <td>
+            {{ b.summary.categories|join:", " }}
+            <div class="text-secondary small">scope {% if b.summary.scope == 'discovered' %}created by Scan / Network map{% else %}all{% endif %} · site {{ b.summary.site|default:"all" }}</div>
+            <details class="small">
+              <summary class="text-secondary">Details</summary>
+              <ul class="mb-0">{% for label, n in b.summary.counts.items %}<li>{{ label|capfirst }}: {{ n }}</li>{% endfor %}</ul>
+              {% if b.message %}<pre class="small text-warning mb-0">{{ b.message }}</pre>{% endif %}
+            </details>
+          </td>
+          <td class="text-end">{{ b.object_count }}</td>
+          <td class="text-nowrap">
+            {% if b.status == 'restored' %}
+              <span class="badge bg-green-lt">Restored</span>
+              <div class="text-secondary small">{{ b.restored|date:"Y-m-d H:i" }} · {{ b.restored_by|default:"" }}</div>
+            {% else %}
+              <span class="badge bg-orange-lt">Cleared</span>
+            {% endif %}
+          </td>
+          <td class="text-end text-nowrap">
+            {% if b.status == 'cleared' %}
+              <form method="post" action="{% url 'plugins:netbox_monitor:clear_rollback' b.pk %}" class="d-inline"
+                    onsubmit="return confirm('Restore {{ b.object_count }} objects of Clear #{{ b.pk }}?');">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-sm btn-primary"{% if busy %} disabled{% endif %}><i class="mdi mdi-backup-restore"></i> Rollback</button>
+              </form>
+            {% endif %}
+            <form method="post" action="{% url 'plugins:netbox_monitor:clear_delete' b.pk %}" class="d-inline"
+                  onsubmit="return confirm('Delete the snapshot of Clear #{{ b.pk }}? It can no longer be rolled back.');">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-sm btn-outline-secondary" title="Delete snapshot"><i class="mdi mdi-trash-can-outline"></i></button>
+            </form>
+          </td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="7" class="text-secondary">No clears yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

@@ -128,6 +128,10 @@ def apply(netmap, topo, *, status='active'):
         if n.get('x') is not None and n.get('y') is not None:
             res.layout[f'device-{dev.pk}'] = [round(n['x'], 1), round(n['y'], 1)]
 
+    # vùng của sơ đồ (zone) chỉ để vẽ lại trên bản đồ: lưu cùng toạ độ trong NetworkMap.layout['_zones']
+    if topo.get('zones') and res.layout:
+        res.layout['_zones'] = topo['zones']
+
     # ---------------------------------------------------------------- link -> Cable
     dev_ids = {d.pk for d in by_name.values()}
     itfs = defaultdict(dict)                      # device_id -> {tên thường: Interface}
@@ -183,7 +187,16 @@ def apply(netmap, topo, *, status='active'):
                 for t in list(found.a_terminations) + list(found.b_terminations):
                     if isinstance(t, Interface) and is_owned(t):
                         seen.add((ct[Interface].pk, t.pk))
-            res.counts['cable_unchanged'] += 1
+            # cable có sẵn của map: bổ sung nhãn / màu từ sơ đồ nếu đang trống (import bản cũ chưa có màu dây)
+            fill = {k: v for k, v in (('label', (l.get('label') or '')[:100]), ('color', l.get('color') or ''))
+                    if v and not getattr(found, k)}
+            if fill and is_owned(found):
+                for k, v in fill.items():
+                    setattr(found, k, v)
+                found.save()
+                res.add('updated', 'cable', text)
+            else:
+                res.counts['cable_unchanged'] += 1
             continue
         ia, ib = interface(da, l['a_if']), interface(db, l['b_if'])
         busy = [i for i in (ia, ib) if i.cable_id]
@@ -194,7 +207,8 @@ def apply(netmap, topo, *, status='active'):
                 if is_owned(i):
                     seen.add((ct[Interface].pk, i.pk))
             continue
-        cable = Cable(a_terminations=[ia], b_terminations=[ib], status='connected', label=(l.get('label') or '')[:100])
+        cable = Cable(a_terminations=[ia], b_terminations=[ib], status='connected', label=(l.get('label') or '')[:100],
+                      color=l.get('color') or '')
         cable.full_clean()
         cable.save()
         own(cable, text)
@@ -278,8 +292,11 @@ def current_topology(netmap):
         if len(a) == 1 and len(b) == 1 and a[0].device_id in ids and b[0].device_id in ids and cable.pk not in done:
             done.add(cable.pk)
             links.append({'a': a[0].device.name, 'a_if': a[0].name, 'b': b[0].device.name, 'b_if': b[0].name,
-                          'label': cable.label or ''})
-    return {'format': 'NetBox', 'nodes': nodes, 'links': links}
+                          'label': cable.label or '', 'color': cable.color or ''})
+    out = {'format': 'NetBox', 'nodes': nodes, 'links': links}
+    if (netmap.layout or {}).get('_zones'):
+        out['zones'] = netmap.layout['_zones']
+    return out
 
 
 def to_json(netmap, topo):
@@ -302,6 +319,15 @@ def to_drawio(netmap, topo):
     """File .drawio (không nén). Nhãn cạnh "ethA ↔ ethB" -> nhập lại giữ đúng interface."""
     from xml.sax.saxutils import quoteattr
     cells, ids = ['<mxCell id="0"/>', '<mxCell id="1" parent="0"/>'], {}
+    for i, z in enumerate(topo.get('zones') or []):         # vùng vẽ trước (nằm dưới thiết bị)
+        style = ('rounded=1;arcSize=4;' if z.get('rounded') else 'rounded=0;') + 'whiteSpace=wrap;html=1;zone=1;' + \
+            (f"fillColor=#{z['fill']};" if z.get('fill') else 'fillColor=none;') + \
+            (f"strokeColor=#{z['stroke']};" if z.get('stroke') else 'strokeColor=none;') + \
+            ('dashed=1;' if z.get('dashed') else '') + \
+            ('verticalAlign=top;align=left;spacingLeft=8;fontStyle=1;' if z.get('kind') == 'zone' else '')
+        cells.append(f'<mxCell id="z{i}" value={quoteattr(z.get("name") or "")} style={quoteattr(style)} vertex="1" '
+                     f'parent="1"><mxGeometry x="{float(z["x"]):.0f}" y="{float(z["y"]):.0f}" '
+                     f'width="{float(z["w"]):.0f}" height="{float(z["h"]):.0f}" as="geometry"/></mxCell>')
     for i, n in enumerate(topo['nodes'], start=2):
         ids[n['name'].lower()] = f'n{i}'
         name, color = ROLE_INFO.get(n['role'], ROLE_INFO[DEFAULT_ROLE])
@@ -317,7 +343,8 @@ def to_drawio(netmap, topo):
         if not a or not b:
             continue
         label = f"{l['a_if']} ↔ {l['b_if']}" if l['a_if'] and l['b_if'] else (l.get('label') or '')
-        cells.append(f'<mxCell id="e{j}" value={quoteattr(label)} style="endArrow=none;html=1;rounded=0;" edge="1" '
+        stroke = f"strokeColor=#{l['color']};strokeWidth=2;" if l.get('color') else ''
+        cells.append(f'<mxCell id="e{j}" value={quoteattr(label)} style="endArrow=none;html=1;rounded=0;{stroke}" edge="1" '
                      f'parent="1" source="{a}" target="{b}"><mxGeometry relative="1" as="geometry"/></mxCell>')
     return ('<mxfile host="NetBox"><diagram id="netbox" name=' + quoteattr(netmap.name) + '><mxGraphModel><root>' +
             ''.join(cells) + '</root></mxGraphModel></diagram></mxfile>')

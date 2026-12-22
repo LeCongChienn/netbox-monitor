@@ -1,17 +1,75 @@
-{# Bản đồ: nút = Device/VM/Cluster, cạnh = cable / quan hệ VM-host, màu theo trạng thái giám sát.          #}
-{# Bố cục: vị trí đã kéo (localStorage) > toạ độ của file sơ đồ gốc (data.layout) > lực tự sắp xếp.         #}
-{# Tham số: data_url, store_key, height. Nút có id m-reset (nếu có) = khôi phục bố cục.                       #}
-<div class="card-body p-0 position-relative">
-  <svg id="m-svg" width="100%" height="{{ height|default:680 }}" style="display:block; cursor:grab; user-select:none"></svg>
-  <div id="m-tip" class="card shadow-sm p-2" style="position:absolute; display:none; pointer-events:none; max-width:320px; z-index:5"></div>
+{# Bản đồ: nút = Device/VM/Cluster, cạnh = cable / quan hệ VM-host.                                              #}
+{# Nút: ô màu theo Device role + icon theo loại thiết bị (reports.device_icon) + chấm màu trạng thái giám sát.    #}
+{# Cạnh: màu dây của sơ đồ gốc (Cable.color), đỏ / vàng khi link có sự cố. Mặc định đi dây vuông góc (gấp khúc):    #}
+{# khác hàng -> ra đáy / vào đỉnh, cùng hàng -> ra cạnh bên (có nút chắn giữa -> vòng dưới), cổng dàn đều trên cạnh,  #}
+{# đoạn ngang trùng nhau xếp làn riêng, bo góc, viền nền để chỗ cắt nhau dễ đọc. Nút m-route đổi sang dây thẳng.    #}
+{# Bố cục: vị trí đã kéo (localStorage) > toạ độ của file sơ đồ gốc (data.layout) > phân tầng theo loại thiết bị     #}
+{# (Internet > router > firewall > core > access > server > máy trạm; file không toạ độ như CSV) > lực cho nút mới.  #}
+{# Vùng: data.layout._zones; chỉ vẽ vùng bên trong (bỏ khung bao > nửa sơ đồ, hộp ghi chú, khung không tên bọc khung khác). #}
+{# Zoom: lăn chuột / nút +-; kéo nền để di chuyển. Icon và chữ giữ cỡ cố định, zoom chỉ giãn khoảng cách.          #}
+{# Quan sát: thanh trên (tìm thiết bị, nhảy tới vùng, lọc trạng thái kèm số đếm, toàn màn hình); bấm nút = chọn +      #}
+{# khung chi tiết (kết nối, link mở trang), bấm đúp = mở tab Monitoring, Esc / bấm nền = bỏ chọn; góc nhìn được nhớ.    #}
+{# Tham số: data_url, store_key, height. Nút có id m-reset (nếu có) = khôi phục bố cục.                            #}
+<div class="d-flex flex-wrap align-items-center gap-2 px-3 py-2 border-bottom" id="m-bar">
+  <div class="input-icon" style="width:230px">
+    <span class="input-icon-addon"><i class="mdi mdi-magnify"></i></span>
+    <input type="search" class="form-control form-control-sm" id="m-search" placeholder="Find device… ( / )" list="m-names" autocomplete="off">
+    <datalist id="m-names"></datalist>
+  </div>
+  <select class="form-select form-select-sm" id="m-zone" style="width:auto; max-width:260px" title="Zoom to an area">
+    <option value="">All areas</option>
+  </select>
+  <div class="btn-group btn-group-sm" role="group" id="m-status" title="Highlight by status (click again to clear)"></div>
+  <span class="ms-auto small text-secondary" id="m-sel-hint">Click a device for details · double-click to open</span>
+  <button type="button" class="btn btn-sm btn-outline-secondary" id="m-full" title="Full screen"><i class="mdi mdi-fullscreen"></i></button>
+</div>
+<div class="card-body p-0 position-relative" id="m-body">
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <filter id="m-shadow" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="1" stdDeviation="1.3" flood-opacity=".28"/></filter>
+      <g id="mi-router"><circle cx="12" cy="12" r="9"/><path d="M12 4.5v5M9.8 6.7L12 4.5l2.2 2.2M12 19.5v-5M9.8 17.3l2.2 2.2 2.2-2.2M4.5 12h5M6.7 9.8L4.5 12l2.2 2.2M19.5 12h-5M17.3 9.8l2.2 2.2-2.2 2.2"/></g>
+      <g id="mi-switch"><path d="M4 8h15M16 5l3 3-3 3M20 16H5M8 13l-3 3 3 3"/></g>
+      <g id="mi-firewall"><rect x="3" y="4" width="18" height="16" rx="1"/><path d="M3 9.3h18M3 14.7h18M9 4v5.3M15 4v5.3M6 9.3v5.4M12 9.3v5.4M18 9.3v5.4M9 14.7V20M15 14.7V20"/></g>
+      <g id="mi-waf"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.3-7.5 9.5-4.3-1.2-7.5-4.9-7.5-9.5V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></g>
+      <g id="mi-load-balancer"><circle cx="5" cy="12" r="2"/><path d="M7 12h4M11 12l7-6M11 12h7M11 12l7 6M15.8 5h2.7v2.6M15.8 9.6l2.4 2.4-2.4 2.4M15.8 19h2.7v-2.6"/></g>
+      <g id="mi-server"><rect x="4" y="3.5" width="16" height="7" rx="1.5"/><rect x="4" y="13.5" width="16" height="7" rx="1.5"/><path d="M7.5 7h.01M7.5 17h.01M11 7h6M11 17h6"/></g>
+      <g id="mi-storage"><ellipse cx="12" cy="5.5" rx="7.5" ry="2.5"/><path d="M4.5 5.5v13c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5v-13M4.5 12c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5"/></g>
+      <g id="mi-access-point"><circle cx="12" cy="17.5" r="1.6"/><path d="M8.5 14a5 5 0 0 1 7 0M5.6 11a9 9 0 0 1 12.8 0M2.8 8a13 13 0 0 1 18.4 0"/></g>
+      <g id="mi-cloud"><path d="M7 18.5h10.5a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.6 9.1 4.7 4.7 0 0 0 7 18.5z"/></g>
+      <g id="mi-workstation"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M9 20h6M12 16v4"/></g>
+      <g id="mi-diode"><path d="M3 12h5M16 12h5M8 6.5v11l8-5.5zM16 6.5v11"/></g>
+      <g id="mi-phone"><path d="M6.6 3.5h3l1.5 4-2 1.3a10 10 0 0 0 5.1 5.1l1.3-2 4 1.5v3a2 2 0 0 1-2.2 2A16 16 0 0 1 4.6 5.7a2 2 0 0 1 2-2.2z"/></g>
+      <g id="mi-camera"><rect x="3" y="7" width="13" height="10" rx="1.5"/><path d="M16 10.5l5-3v9l-5-3"/></g>
+      <g id="mi-printer"><path d="M7 9V3.5h10V9M7 17H4.5v-6.5A1.5 1.5 0 0 1 6 9h12a1.5 1.5 0 0 1 1.5 1.5V17H17"/><rect x="7" y="14" width="10" height="6.5"/></g>
+      <g id="mi-network-device"><rect x="3" y="7" width="18" height="10" rx="1.5"/><path d="M7 12h.01M10.3 12h.01M13.7 12h.01M17 12h.01" stroke-width="2.6"/></g>
+      <g id="mi-vm"><rect x="3" y="4.5" width="18" height="12.5" rx="1.5"/><path d="M8 20.5h8"/><rect x="7" y="8" width="10" height="5.5" stroke-dasharray="2 1.5"/></g>
+      <g id="mi-container"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/></g>
+      <g id="mi-cluster"><circle cx="12" cy="6" r="2.8"/><circle cx="6" cy="17" r="2.8"/><circle cx="18" cy="17" r="2.8"/><path d="M10.6 8.4l-3.2 6.1M13.4 8.4l3.2 6.1M8.8 17h6.4"/></g>
+    </defs>
+  </svg>
+  <svg id="m-svg" width="100%" style="display:block; cursor:grab; user-select:none; height:max({{ height|default:680 }}px, 72vh)"></svg>
+  <div class="btn-group-vertical position-absolute shadow-sm" style="top:10px; left:10px; z-index:4">
+    <button type="button" class="btn btn-sm btn-outline-secondary bg-body" id="m-zin" title="Zoom in"><i class="mdi mdi-plus"></i></button>
+    <button type="button" class="btn btn-sm btn-outline-secondary bg-body" id="m-zout" title="Zoom out"><i class="mdi mdi-minus"></i></button>
+    <button type="button" class="btn btn-sm btn-outline-secondary bg-body" id="m-fit" title="Fit to screen"><i class="mdi mdi-fit-to-screen-outline"></i></button>
+    <button type="button" class="btn btn-sm btn-outline-secondary bg-body active" id="m-zones" title="Show / hide areas from the diagram"><i class="mdi mdi-select-group"></i></button>
+    <button type="button" class="btn btn-sm btn-outline-secondary bg-body" id="m-route" title="Orthogonal / straight links"><i class="mdi mdi-vector-polyline"></i></button>
+    <button type="button" class="btn btn-sm btn-outline-secondary bg-body" id="m-ports" title="Show / hide interface names"><i class="mdi mdi-ethernet"></i></button>
+  </div>
+  <div id="m-info" class="card shadow position-absolute small" style="display:none; top:10px; right:10px; width:320px; max-height:calc(100% - 20px); overflow:auto; z-index:6"></div>
+  <div id="m-tip" class="card shadow-sm p-2" style="position:absolute; display:none; pointer-events:none; max-width:340px; z-index:5"></div>
 </div>
 <div class="card-footer text-secondary small">
-  <span class="me-3"><svg width="10" height="10"><circle cx="5" cy="5" r="5" fill="#2fb344"/></svg> OK</span>
-  <span class="me-3"><svg width="10" height="10"><circle cx="5" cy="5" r="5" fill="#f5b800"/></svg> Warning</span>
-  <span class="me-3"><svg width="10" height="10"><circle cx="5" cy="5" r="5" fill="#d63939"/></svg> Down</span>
-  <span class="me-3"><svg width="10" height="10"><circle cx="5" cy="5" r="5" fill="#9aa0ac"/></svg> Not monitored</span>
-  · ■ Device ● VM ◆ Container ⬡ Cluster · solid = cable, dashed = VM/cluster on host · drag to arrange, click to open
-  <span class="float-end" id="m-time"></span>
+  <div id="m-legend" class="d-flex flex-wrap align-items-center gap-3"></div>
+  <div class="mt-1">
+    Status dot: <span class="ms-1"><svg width="10" height="10"><circle cx="5" cy="5" r="5" fill="#2fb344"/></svg> OK</span>
+    <span class="ms-2"><svg width="10" height="10"><circle cx="5" cy="5" r="5" fill="#f5b800"/></svg> Warning</span>
+    <span class="ms-2"><svg width="10" height="10"><circle cx="5" cy="5" r="5" fill="#d63939"/></svg> Down</span>
+    <span class="ms-2"><svg width="10" height="10"><circle cx="5" cy="5" r="5" fill="#9aa0ac"/></svg> Not monitored</span>
+    · scroll to zoom, drag background to pan, drag node to arrange, click for details, double-click to open
+    · icon follows device role (override with tag <code>icon-&lt;name&gt;</code>), tile color = role color
+    <span class="float-end" id="m-time"></span>
+  </div>
 </div>
 
 <script>
@@ -20,10 +78,23 @@
   const tip = document.getElementById('m-tip');
   const NS = 'http://www.w3.org/2000/svg';
   const dataUrl = "{{ data_url|escapejs }}";
-  const storeKey = 'nbmon-map:{{ store_key|escapejs }}';
+  const storeKey = 'nbmon-map2:{{ store_key|escapejs }}';
+  const KIND_COLOR = {vm: '#7e57c2', container: '#0288d1', cluster: '#455a64', device: '#9e9e9e'};
+  const KIND_ICON = {vm: 'vm', container: 'container', cluster: 'cluster'};
+  const ICON_NAME = {router: 'Router', switch: 'Switch', firewall: 'Firewall', waf: 'WAF', 'load-balancer': 'Load balancer',
+    server: 'Server', storage: 'Storage', 'access-point': 'Access point', cloud: 'Cloud / WAN', workstation: 'Workstation',
+    diode: 'Data diode', phone: 'Phone', camera: 'Camera', printer: 'Printer', 'network-device': 'Network device',
+    vm: 'Virtual machine', container: 'Container', cluster: 'Cluster'};
+  const HALO = 'paint-order:stroke; stroke:var(--tblr-bg-surface, #fff); stroke-width:3px; stroke-linejoin:round';
+  const R = 17;                                    // nửa cạnh ô icon (px màn hình)
   let pos = {};
   try { pos = JSON.parse(localStorage.getItem(storeKey) || '{}'); } catch (e) { pos = {}; }
-  let nodes = [], edges = [], byId = {}, drag = null, moved = false, alpha = 1, layout = {}, first = true;
+  let nodes = [], edges = [], byId = {}, drag = null, pan = null, moved = false, alpha = 1, layout = {}, first = true;
+  let selected = null, statusFilter = new Set(), zoneFocus = null, anim = null;
+  const viewKey = 'nbmon-view:{{ store_key|escapejs }}';
+  const STATUS = [['down', 'Down', '#d63939'], ['warning', 'Warning', '#f5b800'], ['ok', 'OK', '#2fb344'], ['unknown', 'Not monitored', '#9aa0ac']];
+  let autoFitted = false, zones = [], showZones = true, ortho = localStorage.getItem('nbmon-map-route') !== 'straight';
+  let view = {k: 1, x: 0, y: 0}, panned = false, relabel = true, showPorts = false, frame = 0;
 
   function W() { return svg.clientWidth || 1000; }
   function H() { return svg.clientHeight || 680; }
@@ -34,30 +105,349 @@
     return e;
   }
   function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c])); }
+  const sx = n => n.x * view.k + view.x, sy = n => n.y * view.k + view.y;
+  function toWorld(ev) {
+    const b = svg.getBoundingClientRect();
+    return {x: (ev.clientX - b.left - view.x) / view.k, y: (ev.clientY - b.top - view.y) / view.k};
+  }
 
-  // Toạ độ của file sơ đồ -> khung vẽ (giữ tỉ lệ, chừa lề)
+  // Toạ độ của file sơ đồ -> khung vẽ (giữ tỉ lệ, chừa lề); khung tính theo cả nút lẫn vùng. Đặt luôn toạ độ vùng.
   function fitLayout() {
     const ids = Object.keys(layout).filter(id => byId[id]);
+    zones = [];
     if (!ids.length) return {};
+    // chỉ vùng bên trong: bỏ hộp ghi chú, khung bao quá nửa sơ đồ, khung không tên chỉ để gom các khung khác
+    let zs = (Array.isArray(layout._zones) ? layout._zones : []).filter(z => z.kind !== 'box' &&
+      !((z.members || []).length > Math.max(3, ids.length * 0.5)));
+    const within = (a, b) => a !== b && a.x >= b.x - 1 && a.y >= b.y - 1 && a.x + a.w <= b.x + b.w + 1 && a.y + a.h <= b.y + b.h + 1;
+    zs = zs.filter(z => z.name || !zs.some(o => within(o, z)));
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    ids.forEach(id => { const [x, y] = layout[id]; x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); });
-    const m = 50, sx = (W() - 2 * m) / Math.max(x1 - x0, 1), sy = (H() - 2 * m - 20) / Math.max(y1 - y0, 1);
-    const s = Math.min(sx, sy, 2.5), ox = (W() - (x1 - x0) * s) / 2, oy = (H() - 20 - (y1 - y0) * s) / 2;
+    const grow = (x, y) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); };
+    ids.forEach(id => grow(layout[id][0], layout[id][1]));
+    zs.forEach(z => { grow(z.x, z.y); grow(z.x + z.w, z.y + z.h); });
+    const m = zs.length ? 20 : 60, sxk = (W() - 2 * m) / Math.max(x1 - x0, 1), syk = (H() - 2 * m - 20) / Math.max(y1 - y0, 1);
+    const s = Math.min(sxk, syk, 2.5), ox = (W() - (x1 - x0) * s) / 2, oy = (H() - 20 - (y1 - y0) * s) / 2;
     const out = {};
     ids.forEach(id => { const [x, y] = layout[id]; out[id] = {x: ox + (x - x0) * s, y: oy + (y - y0) * s}; });
+    zones = zs.map(z => Object.assign({}, z, {X: ox + (z.x - x0) * s, Y: oy + (z.y - y0) * s, W: z.w * s, H: z.h * s}));
     return out;
   }
 
-  function shape(n, g) {
-    const r = n.kind === 'cluster' ? 16 : 12;
-    if (n.kind === 'device') return el('rect', {x: -r, y: -r, width: 2 * r, height: 2 * r, rx: 3}, g);
-    if (n.kind === 'container') return el('polygon', {points: `0,${-r - 2} ${r + 2},0 0,${r + 2} ${-r - 2},0`}, g);
-    if (n.kind === 'cluster') {
-      const p = [];
-      for (let i = 0; i < 6; i++) { const a = Math.PI / 3 * i + Math.PI / 6; p.push((r * Math.cos(a)).toFixed(1) + ',' + (r * Math.sin(a)).toFixed(1)); }
-      return el('polygon', {points: p.join(' ')}, g);
+  // Màu vùng: nền trắng / viền đen của draw.io -> trong suốt / màu chữ (để chế độ tối vẫn nhìn rõ)
+  function drawZones(gz) {
+    zones.forEach(z => {
+      const white = !z.fill || /^f{6}$/i.test(z.fill), dark = !z.stroke || /^0{6}$/.test(z.stroke);
+      z.rect = el('rect', {fill: white ? 'currentColor' : '#' + z.fill, 'fill-opacity': white ? 0.03 : 0.32 * (z.opacity ?? 100) / 100,
+                           stroke: dark ? 'currentColor' : '#' + z.stroke, 'stroke-opacity': dark ? 0.3 : 0.8,
+                           'stroke-width': 1.2, 'stroke-dasharray': z.dashed ? '6,4' : '', rx: 8}, gz);
+      if (z.name) {
+        z.text = el('text', {'font-size': 11, 'font-weight': 700, 'letter-spacing': '0.4',
+                             fill: dark ? 'currentColor' : '#' + z.stroke, 'fill-opacity': dark ? 0.75 : 1,
+                             'text-anchor': z.kind === 'zone' ? 'start' : 'middle', 'dominant-baseline': z.kind === 'zone' ? 'hanging' : 'middle',
+                             style: HALO}, gz);
+        z.text.textContent = z.name;
+      }
+    });
+  }
+  function placeZones() {
+    zones.forEach(z => {
+      if (!z.rect) return;
+      const x = z.X * view.k + view.x, y = z.Y * view.k + view.y, w = z.W * view.k, h = z.H * view.k;
+      z.rect.setAttribute('x', x.toFixed(1)); z.rect.setAttribute('y', y.toFixed(1));
+      z.rect.setAttribute('width', Math.max(w, 1).toFixed(1)); z.rect.setAttribute('height', Math.max(h, 1).toFixed(1));
+      if (z.text) {
+        // tên vùng: góc trên trái (zone) / giữa (hộp ghi chú); ẩn khi vùng quá nhỏ trên màn hình
+        const small = w < 30 || h < 24;
+        if (small) z.text.setAttribute('display', 'none'); else z.text.removeAttribute('display');
+        z.text.setAttribute('x', (x + (z.lx ?? 8)).toFixed(1));       // góc do placeLabels chọn (né icon / nhãn)
+        z.text.setAttribute('y', (y + (z.ly ?? 6)).toFixed(1));
+      }
+    });
+  }
+
+  // Bố cục phân tầng khi không có toạ độ nào: tầng theo loại thiết bị, thứ tự trong tầng theo trọng tâm hàng xóm
+  function layered(list, links) {
+    const RANK = {cloud: 0, router: 1, firewall: 2, waf: 2, diode: 2, 'load-balancer': 2, switch: 4, 'network-device': 4,
+                  server: 6, storage: 6, 'access-point': 7, workstation: 7, phone: 7, camera: 7, printer: 7};
+    const nb = {}, by = {};
+    list.forEach(n => { nb[n.id] = []; by[n.id] = n; });
+    links.forEach(e => { if (nb[e.source] && nb[e.target]) { nb[e.source].push(e.target); nb[e.target].push(e.source); } });
+    const base = n => n.kind === 'vm' ? 7 : n.kind === 'container' ? 8 : n.kind === 'cluster' ? 5 : (RANK[n.icon] ?? 4);
+    const rank = {};
+    list.forEach(n => {
+      let r = base(n);
+      // switch lõi: tên core/spine/dist/agg hoặc nối thẳng tới firewall / router
+      if (r === 4 && (/core|spine|dist|agg/i.test(n.label) || nb[n.id].some(m => base(by[m]) <= 2))) r = 3;
+      rank[n.id] = r;
+    });
+    const ranks = [...new Set(Object.values(rank))].sort((a, b) => a - b);
+    const per = Math.max(8, Math.ceil(Math.sqrt(list.length) * 2));         // tầng quá đông: xuống dòng
+    const rows = [];
+    ranks.forEach(r => {
+      const row = list.filter(n => rank[n.id] === r).sort((a, b) => a.label.localeCompare(b.label, undefined, {numeric: true}));
+      for (let i = 0; i < row.length; i += per) rows.push(row.slice(i, i + per));
+    });
+    const X = {}, step = 160;
+    rows.forEach(row => row.forEach((n, i) => { X[n.id] = (i - (row.length - 1) / 2) * step; }));
+    // 4 lượt (trên->dưới, dưới->trên): xếp theo trung bình hoành độ hàng xóm ở tầng khác -> ít dây chéo
+    for (let pass = 0; pass < 4; pass++) {
+      const order = rows.map((_, i) => (pass % 2 ? rows.length - 1 - i : i));
+      order.forEach(ri => {
+        const row = rows[ri], inRow = new Set(row.map(n => n.id)), k = {};
+        row.forEach(n => {
+          const xs = nb[n.id].filter(m => X[m] !== undefined && !inRow.has(m)).map(m => X[m]);
+          k[n.id] = xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : X[n.id];
+        });
+        row.sort((a, b) => k[a.id] - k[b.id]);
+        row.forEach((n, i) => { X[n.id] = (i - (row.length - 1) / 2) * step; });
+      });
     }
-    return el('circle', {r: r}, g);
+    const out = {};
+    rows.forEach((row, ri) => row.forEach(n => { out[n.id] = {x: W() / 2 + X[n.id], y: 80 + ri * 150}; }));
+    return out;
+  }
+
+  // Khung nhìn vừa mọi nút (không phóng quá 2.5 lần)
+  function fitView() {
+    if (!nodes.length) return;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    nodes.forEach(n => { x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y); x1 = Math.max(x1, n.x); y1 = Math.max(y1, n.y); });
+    if (showZones) zones.forEach(z => { x0 = Math.min(x0, z.X); y0 = Math.min(y0, z.Y); x1 = Math.max(x1, z.X + z.W); y1 = Math.max(y1, z.Y + z.H); });
+    const m = zones.length && showZones ? 20 : 60, k = Math.min((W() - 2 * m) / Math.max(x1 - x0, 1), (H() - 2 * m - 20) / Math.max(y1 - y0, 1), 2.5);
+    view.k = Math.max(0.2, k);
+    view.x = (W() - (x1 + x0) * view.k) / 2;
+    view.y = (H() - 20 - (y1 + y0) * view.k) / 2;
+    anim = null;
+    relabel = true;
+    saveView();
+  }
+
+  function zoomAt(f, px, py) {
+    const k = Math.max(0.2, Math.min(8, view.k * f));
+    view.x = px - (px - view.x) * k / view.k;
+    view.y = py - (py - view.y) * k / view.k;
+    view.k = k;
+    relabel = true;
+  }
+
+  function tile(n, g) {
+    const color = n.kind === 'device' ? (n.rcolor || KIND_COLOR.device) : KIND_COLOR[n.kind];
+    let s;
+    if (n.kind === 'vm') s = el('circle', {r: R + 1}, g);
+    else if (n.kind === 'cluster') {
+      const p = [];
+      for (let i = 0; i < 6; i++) { const a = Math.PI / 3 * i + Math.PI / 6; p.push(((R + 3) * Math.cos(a)).toFixed(1) + ',' + ((R + 3) * Math.sin(a)).toFixed(1)); }
+      s = el('polygon', {points: p.join(' ')}, g);
+    } else s = el('rect', {x: -R, y: -R, width: 2 * R, height: 2 * R, rx: 7}, g);
+    s.setAttribute('fill', color);
+    s.setAttribute('filter', 'url(#m-shadow)');
+    s.setAttribute('stroke', n.status === 'down' ? '#d63939' : 'rgba(0,0,0,.18)');
+    s.setAttribute('stroke-width', n.status === 'down' ? 3 : 1);
+    const icon = n.kind === 'device' ? (n.icon || 'network-device') : KIND_ICON[n.kind];
+    el('use', {href: '#mi-' + icon, transform: 'translate(-11,-11) scale(0.9167)', fill: 'none', stroke: '#fff',
+               'stroke-width': 1.9, 'stroke-linecap': 'round', 'stroke-linejoin': 'round'}, g);
+    const dot = el('circle', {cx: R - 2, cy: -R + 2, r: 5.5, fill: n.color}, g);
+    dot.setAttribute('style', 'stroke:var(--tblr-bg-surface, #fff); stroke-width:2');
+    if (n.status === 'down') el('animate', {attributeName: 'opacity', values: '1;0.35;1', dur: '1.4s', repeatCount: 'indefinite'}, s);
+    return icon;
+  }
+
+  function showTip(ev, html) {
+    tip.innerHTML = html;
+    tip.style.display = 'block';
+    moveTip(ev);
+  }
+  function moveTip(ev) {
+    const b = svg.getBoundingClientRect();
+    const x = ev.clientX - b.left + 14;
+    tip.style.left = Math.min(x, W() - tip.offsetWidth - 8) + 'px';
+    tip.style.top = (ev.clientY - b.top + 14) + 'px';
+  }
+  function hideTip() { tip.style.display = 'none'; }
+
+  function nodeTip(n) {
+    const row = (k, v) => v ? '<br><span class="text-secondary">' + k + ':</span> ' + esc(v) : '';
+    return '<strong>' + esc(n.label) + '</strong> <span class="text-secondary">' +
+      esc(n.kind === 'device' ? (ICON_NAME[n.icon] || 'Device') : ICON_NAME[n.kind] || n.kind) + '</span>' +
+      row('Zone', zoneOf(n)) + row('Role', n.role) + row('Type', n.type) + row('IP', n.ip) + row('Platform', n.platform) +
+      row('Site', n.site) + row('Description', n.description) +
+      '<br><span class="text-secondary">Status:</span> ' + esc(n.status) +
+      (n.message ? '<br><span class="text-secondary small">' + esc(n.message) + '</span>' : '');
+  }
+  // vùng nhỏ nhất có tên chứa nút (theo vị trí hiện tại)
+  function zoneOf(n) {
+    let best = null;
+    zones.forEach(z => {
+      if (z.name && n.x >= z.X && n.x <= z.X + z.W && n.y >= z.Y && n.y <= z.Y + z.H && (!best || z.W * z.H < best.W * best.H)) best = z;
+    });
+    return best ? best.name : '';
+  }
+  // nét dây theo loại kết nối (nhãn cable): 40/100/400G đậm, Mgmt / iDRAC / OOB nét đứt mảnh
+  function edgeStyle(e) {
+    if (e.status === 'host') return {w: 1.5, dash: '5,4'};
+    const k = (e.kind || '').toLowerCase();
+    const mgmt = /mgmt|idrac|\bilo\b|\boob\b|manage|quản trị/.test(k);
+    return {w: /\b(40|100|400)\s*g/.test(k) ? 3.2 : (mgmt ? 1.6 : 2.2), dash: e.status === 'down' ? '7,4' : (mgmt ? '4,3' : '')};
+  }
+  // Làm mờ phần không liên quan. Ưu tiên: đang rê chuột (nút / dây) > nút đang chọn > lọc trạng thái / vùng > hiện hết
+  function inZone(n, z) { return n.x >= z.X && n.x <= z.X + z.W && n.y >= z.Y && n.y <= z.Y + z.H; }
+  function highlight(n, edge) {
+    n = n || (edge ? null : selected);
+    if (n || edge) {
+      const nb = new Set();
+      edges.forEach(e => {
+        const on = edge ? e === edge : (e.source === n.id || e.target === n.id);
+        if (on) { nb.add(e.source); nb.add(e.target); }
+        e.g.setAttribute('opacity', on ? 1 : 0.1);
+      });
+      if (n) nb.add(n.id);
+      nodes.forEach(m => m.g.setAttribute('opacity', nb.has(m.id) ? 1 : 0.25));
+      return;
+    }
+    const filtering = statusFilter.size || zoneFocus;
+    const show = {};
+    nodes.forEach(m => {
+      show[m.id] = !filtering || ((!statusFilter.size || statusFilter.has(m.status)) && (!zoneFocus || inZone(m, zoneFocus)));
+      m.g.setAttribute('opacity', show[m.id] ? 1 : 0.18);
+    });
+    edges.forEach(e => {
+      const bad = statusFilter.has(e.status);                       // link có sự cố đang lọc: luôn hiện
+      e.g.setAttribute('opacity', !filtering || (show[e.source] && show[e.target]) || bad ? 1 : 0.08);
+    });
+  }
+
+  // Chuyển góc nhìn mượt (300 ms) tới k / x / y
+  function goView(k, x, y) {
+    anim = {from: Object.assign({}, view), to: {k, x, y}, t0: performance.now()};
+  }
+  function centerOn(n, k) {
+    k = Math.max(view.k, k || 1.6);
+    goView(k, W() / 2 - n.x * k, H() / 2 - n.y * k);
+  }
+  function zoomToZone(z) {
+    const m = 40, k = Math.max(0.2, Math.min((W() - 2 * m) / Math.max(z.W, 1), (H() - 2 * m) / Math.max(z.H, 1), 4));
+    goView(k, W() / 2 - (z.X + z.W / 2) * k, H() / 2 - (z.Y + z.H / 2) * k);
+  }
+  function saveView() {
+    try { localStorage.setItem(viewKey, JSON.stringify({k: view.k, x: view.x, y: view.y, w: W(), h: H()})); } catch (e) { /* đầy bộ nhớ */ }
+  }
+
+  // Khung chi tiết của nút đang chọn: thông tin + danh sách kết nối (bấm tên đầu kia để chuyển sang)
+  function select(n, focus) {
+    selected = n;
+    const box = document.getElementById('m-info');
+    if (!n) { if (box) box.style.display = 'none'; highlight(); return; }
+    highlight();
+    if (focus) centerOn(n);
+    if (!box) return;
+    const row = (k, v) => v ? '<tr><td class="text-secondary pe-2">' + k + '</td><td>' + esc(v) + '</td></tr>' : '';
+    const st = STATUS.find(x => x[0] === n.status) || STATUS[3];
+    const links = edges.filter(e => e.source === n.id || e.target === n.id).map(e => {
+      const me = e.source === n.id, peer = byId[me ? e.target : e.source];
+      const myIf = me ? e.a_if : e.b_if, peerIf = me ? e.b_if : e.a_if;
+      return {e, peer, myIf, peerIf};
+    }).sort((a, b) => a.peer.label.localeCompare(b.peer.label, undefined, {numeric: true}));
+    const objUrl = (n.url || '').replace(/monitoring\/$/, '');
+    box.innerHTML =
+      '<div class="card-header py-2 d-flex align-items-center"><strong class="text-truncate">' + esc(n.label) + '</strong>' +
+      '<button type="button" class="btn-close ms-auto" id="m-info-close" aria-label="Close"></button></div>' +
+      '<div class="card-body py-2">' +
+      '<div class="mb-2"><svg width="10" height="10"><circle cx="5" cy="5" r="5" fill="' + st[2] + '"/></svg> ' + esc(st[1]) +
+      ' <span class="text-secondary">· ' + esc(n.kind === 'device' ? (ICON_NAME[n.icon] || 'Device') : (ICON_NAME[n.kind] || n.kind)) + '</span>' +
+      (n.message ? '<div class="text-secondary">' + esc(n.message) + '</div>' : '') + '</div>' +
+      '<table class="mb-2">' + row('Zone', zoneOf(n)) + row('Role', n.role) + row('Type', n.type) + row('IP', n.ip) +
+      row('Platform', n.platform) + row('Site', n.site) + row('Description', n.description) + '</table>' +
+      '<div class="fw-bold mb-1">Connections (' + links.length + ')</div>' +
+      (links.length ? '<div class="list-group list-group-flush">' + links.map(l =>
+        '<a href="#" class="list-group-item list-group-item-action px-0 py-1" data-node="' + esc(l.peer.id) + '">' +
+        '<svg width="18" height="8"><line x1="1" y1="4" x2="17" y2="4" stroke="' + esc(edgeColor(l.e)) + '" stroke-width="3" stroke-linecap="round"/></svg> ' +
+        '<strong>' + esc(l.peer.label) + '</strong>' +
+        (l.myIf || l.peerIf ? '<div class="text-secondary">' + esc(l.myIf || '?') + ' ↔ ' + esc(l.peerIf || '?') + '</div>' : '') +
+        (l.e.kind ? '<div class="text-secondary">' + esc(l.e.kind) + '</div>' : '') +
+        (l.e.status === 'down' || l.e.status === 'warning' ? '<div style="color:' + l.e.color + '">Link ' + esc(l.e.status) + '</div>' : '') +
+        '</a>').join('') + '</div>' : '<div class="text-secondary">No cables</div>') +
+      '</div><div class="card-footer py-2 d-flex gap-2">' +
+      (objUrl ? '<a class="btn btn-sm btn-primary" href="' + esc(objUrl) + '">Open</a>' : '') +
+      (n.url && n.url !== objUrl ? '<a class="btn btn-sm btn-outline-secondary" href="' + esc(n.url) + '">Monitoring</a>' : '') +
+      '</div>';
+    box.style.display = 'block';
+    box.querySelector('#m-info-close').addEventListener('click', () => select(null));
+    box.querySelectorAll('[data-node]').forEach(a => a.addEventListener('click', ev => {
+      ev.preventDefault();
+      const m = byId[a.getAttribute('data-node')];
+      if (m) select(m, true);
+    }));
+  }
+
+  // Thanh trên: danh sách tên, vùng, nút trạng thái kèm số đếm (dựng lại mỗi lần tải dữ liệu)
+  function toolbar() {
+    const dl = document.getElementById('m-names');
+    if (dl) dl.innerHTML = nodes.map(n => '<option value="' + esc(n.label) + '">').join('');
+    const zs = document.getElementById('m-zone');
+    if (zs) {
+      const cur = zs.value;
+      zs.innerHTML = '<option value="">All areas</option>' + zones.map((z, i) => z.name ? '<option value="' + i + '">' +
+        esc(z.name) + ' (' + nodes.filter(n => inZone(n, z)).length + ')</option>' : '').join('');
+      zs.value = cur && zones[+cur] ? cur : '';
+      zs.style.display = zones.some(z => z.name) ? '' : 'none';
+    }
+    const sb = document.getElementById('m-status');
+    if (sb) {
+      const cnt = {};
+      nodes.forEach(n => { cnt[n.status] = (cnt[n.status] || 0) + 1; });
+      sb.innerHTML = STATUS.map(([k, label, c]) =>
+        '<button type="button" class="btn btn-outline-secondary' + (statusFilter.has(k) ? ' active' : '') + '" data-st="' + k + '"' +
+        (cnt[k] ? '' : ' disabled') + '><svg width="9" height="9" class="me-1"><circle cx="4.5" cy="4.5" r="4.5" fill="' + c + '"/></svg>' +
+        label + ' <span class="badge bg-transparent text-reset ms-1 px-0">' + (cnt[k] || 0) + '</span></button>').join('');
+      sb.querySelectorAll('[data-st]').forEach(b => b.addEventListener('click', () => {
+        const k = b.getAttribute('data-st');
+        if (statusFilter.has(k)) statusFilter.delete(k); else statusFilter.add(k);
+        b.classList.toggle('active', statusFilter.has(k));
+        if (selected) select(null); else highlight();
+      }));
+    }
+  }
+  function edgeTip(e) {
+    const a = byId[e.source], b = byId[e.target];
+    if (e.status === 'host') return esc(a.label) + ' → ' + esc(b.label) + '<br><span class="text-secondary">runs on</span>';
+    return '<strong>' + esc(a.label) + '</strong> ' + esc(e.a_if || '') + ' ↔ <strong>' + esc(b.label) + '</strong> ' +
+      esc(e.b_if || '') + (e.kind ? '<br>' + esc(e.kind) : '') +
+      '<br><span class="text-secondary">Link status:</span> ' + esc(e.status);
+  }
+  function edgeColor(e) {
+    if (e.status === 'host') return '#c0c4cc';
+    if (e.status === 'down' || e.status === 'warning') return e.color;      // sự cố: luôn đỏ / vàng
+    return e.ccolor || (e.status === 'ok' ? e.color : '#9aa0ac');
+  }
+
+  function legend(usedIcons) {
+    const lg = document.getElementById('m-legend');
+    if (!lg) return;
+    const parts = [];
+    Object.keys(usedIcons).forEach(icon => {
+      const c = usedIcons[icon];
+      parts.push('<span class="d-inline-flex align-items-center gap-1"><svg width="18" height="18" viewBox="-12 -12 24 24">' +
+        '<rect x="-11" y="-11" width="22" height="22" rx="5" fill="' + esc(c) + '"/>' +
+        '<use href="#mi-' + esc(icon) + '" transform="translate(-7.5,-7.5) scale(0.625)" fill="none" stroke="#fff" ' +
+        'stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>' + esc(ICON_NAME[icon] || icon) + '</span>');
+    });
+    const kinds = {};
+    edges.forEach(e => { if (e.status !== 'host') { const k = (e.ccolor || '#9aa0ac') + '|' + (e.kind || ''); kinds[k] = (kinds[k] || 0) + 1; } });
+    const keys = Object.keys(kinds);
+    if (keys.length > 1 || (keys.length === 1 && keys[0].split('|')[1])) {
+      parts.push('<span class="text-secondary">·</span>');
+      keys.sort().forEach(k => {
+        const [c, label] = k.split('|'), st = edgeStyle({kind: label, status: ''});
+        parts.push('<span class="d-inline-flex align-items-center gap-1"><svg width="26" height="8"><line x1="1" y1="4" x2="25" y2="4" ' +
+          'stroke="' + esc(c) + '" stroke-width="' + st.w + '" stroke-dasharray="' + st.dash + '" stroke-linecap="round"/></svg>' +
+          esc(label || 'Cable') + ' (' + kinds[k] + ')</span>');
+      });
+    }
+    if (edges.some(e => e.status === 'host')) {
+      parts.push('<span class="d-inline-flex align-items-center gap-1"><svg width="22" height="8"><line x1="0" y1="4" x2="22" y2="4" ' +
+        'stroke="#c0c4cc" stroke-width="1.5" stroke-dasharray="5,4"/></svg>VM / cluster on host</span>');
+    }
+    lg.innerHTML = parts.join('');
   }
 
   function build(data) {
@@ -65,7 +455,12 @@
     layout = data.layout || {};
     byId = {};
     data.nodes.forEach(n => { byId[n.id] = n; });
-    const fitted = first ? fitLayout() : {};
+    const keepZones = zones;
+    let fitted = first ? fitLayout() : {};
+    if (!first) zones = keepZones;
+    if (first && !Object.keys(fitted).length && data.nodes.length) {
+      fitted = layered(data.nodes, data.edges.filter(e => byId[e.source] && byId[e.target]));
+    }
     nodes = data.nodes.map(n => {
       const o = old[n.id] || pos[n.id] || fitted[n.id];
       n.x = o ? o.x : W() / 2 + (Math.random() - 0.5) * W() * 0.6;
@@ -75,40 +470,56 @@
       byId[n.id] = n;
       return n;
     });
-    first = false;
     edges = data.edges.filter(e => byId[e.source] && byId[e.target]);
+    // nhiều cable giữa cùng 2 nút: đánh số để vẽ cong tách nhau
+    const groups = {};
+    edges.forEach(e => { const k = [e.source, e.target].sort().join('|'); (groups[k] = groups[k] || []).push(e); });
+    Object.values(groups).forEach(g => g.forEach((e, i) => {
+      e.bend = (i - (g.length - 1) / 2) * 14 * (e.source < e.target ? 1 : -1);
+    }));
+
     svg.innerHTML = '';
-    const gl = el('g', {}, svg), gn = el('g', {}, svg);
-    edges.forEach(e => {
-      e.line = el('line', {stroke: e.color, 'stroke-width': e.status === 'host' ? 1.5 : 3,
-                           'stroke-dasharray': e.status === 'host' ? '5,4' : ''}, gl);
-      if (e.label) { const t = el('title', {}, e.line); t.textContent = e.label; }
+    const gz = el('g', {'pointer-events': 'none', display: showZones ? '' : 'none', id: 'm-gz'}, svg);
+    drawZones(gz);
+    const gl = el('g', {}, svg), gp = el('g', {}, svg), gn = el('g', {}, svg);
+    edges.forEach((e, i) => {
+      const st = edgeStyle(e);
+      e.idx = i;
+      e.g = el('g', {}, gl);
+      e.under = el('path', {fill: 'none', 'stroke-width': st.w + 3, 'stroke-linejoin': 'round',
+                            style: 'stroke:var(--tblr-bg-surface, #fff)'}, e.g);
+      e.line = el('path', {fill: 'none', stroke: edgeColor(e), 'stroke-width': st.w, 'stroke-dasharray': st.dash,
+                           'stroke-linejoin': 'round', 'stroke-linecap': 'round'}, e.g);
+      e.hit = el('path', {fill: 'none', stroke: 'transparent', 'stroke-width': 12, style: 'cursor:pointer'}, e.g);
+      e.hit.addEventListener('mouseenter', ev => {
+        e.line.setAttribute('stroke-width', st.w + 2); if (!drag && !pan && !selected) highlight(null, e); showTip(ev, edgeTip(e));
+      });
+      e.hit.addEventListener('mousemove', moveTip);
+      e.hit.addEventListener('mouseleave', () => { e.line.setAttribute('stroke-width', st.w); highlight(); hideTip(); });
+      e.hit.addEventListener('click', () => { if (!panned && e.url) location.href = e.url; });
+      e.pa = e.a_if ? el('text', {'font-size': 10, fill: 'currentColor', 'text-anchor': 'middle', 'dominant-baseline': 'middle', style: HALO}, gp) : null;
+      e.pb = e.b_if ? el('text', {'font-size': 10, fill: 'currentColor', 'text-anchor': 'middle', 'dominant-baseline': 'middle', style: HALO}, gp) : null;
+      if (e.pa) e.pa.textContent = e.a_if;
+      if (e.pb) e.pb.textContent = e.b_if;
     });
+    const used = {};
     nodes.forEach(n => {
       const g = el('g', {style: 'cursor:pointer'}, gn);
-      const s = shape(n, g);
-      s.setAttribute('fill', n.color);
-      s.setAttribute('stroke', '#fff');
-      s.setAttribute('stroke-width', '2');
-      if (n.status === 'down') { el('animate', {attributeName: 'opacity', values: '1;0.35;1', dur: '1.4s', repeatCount: 'indefinite'}, s); }
-      const t = el('text', {y: 28, 'text-anchor': 'middle', 'font-size': 12, fill: 'currentColor'}, g);
-      t.textContent = n.label;
-      g.addEventListener('mousedown', ev => { drag = n; moved = false; ev.preventDefault(); });
-      g.addEventListener('mouseenter', () => {
-        tip.innerHTML = '<strong>' + esc(n.label) + '</strong> <span class="text-secondary">' + esc(n.kind) +
-          (n.role ? ' · ' + esc(n.role) : '') + (n.site ? ' · ' + esc(n.site) : '') + '</span><br>' +
-          esc(n.status) + (n.message ? '<br><span class="text-secondary">' + esc(n.message) + '</span>' : '');
-        tip.style.display = 'block';
-      });
-      g.addEventListener('mousemove', ev => {
-        const b = svg.getBoundingClientRect();
-        tip.style.left = (ev.clientX - b.left + 14) + 'px';
-        tip.style.top = (ev.clientY - b.top + 14) + 'px';
-      });
-      g.addEventListener('mouseleave', () => { tip.style.display = 'none'; });
-      g.addEventListener('click', () => { if (!moved && n.url) location.href = n.url; });
+      const icon = tile(n, g);
+      used[icon] = used[icon] || (n.kind === 'device' ? (n.rcolor || KIND_COLOR.device) : KIND_COLOR[n.kind]);
+      n.text = el('text', {y: R + 14, 'text-anchor': 'middle', 'font-size': 11.5, 'font-weight': 500, fill: 'currentColor', style: HALO}, g);
+      n.text.textContent = n.label;
+      g.addEventListener('mousedown', ev => { drag = n; moved = false; ev.preventDefault(); ev.stopPropagation(); });
+      g.addEventListener('mouseenter', ev => { if (!drag && !pan && !selected) highlight(n); showTip(ev, nodeTip(n)); });
+      g.addEventListener('mousemove', moveTip);
+      g.addEventListener('mouseleave', () => { if (!drag) highlight(); hideTip(); });
+      g.addEventListener('click', () => { if (!moved) select(selected === n ? null : n); });
+      g.addEventListener('dblclick', () => { if (n.url) location.href = n.url; });
       n.g = g;
     });
+    nodes.forEach(n => { try { n.tw = n.text.getComputedTextLength() || 0; } catch (e) { n.tw = 0; } n.tw = n.tw || n.label.length * 6.8; });
+    zones.forEach(z => { if (!z.text) return; try { z.tw = z.text.getComputedTextLength() || 0; } catch (e) { z.tw = 0; } z.tw = z.tw || z.name.length * 7.4; });
+    legend(used);
     const tm = document.getElementById('m-time');
     if (tm) tm.textContent = 'Updated ' + new Date(data.time).toLocaleTimeString() + ' · auto-refresh 60s';
     if (!nodes.length) {
@@ -116,18 +527,164 @@
       t.textContent = 'No objects to show';
     }
     alpha = nodes.every(n => n.fixed) ? 0.05 : 1;
+    if (first && nodes.length && nodes.every(n => n.fixed)) {
+      // góc nhìn lần trước (cùng cỡ khung) > vừa màn hình
+      let sv = null;
+      try { sv = JSON.parse(localStorage.getItem(viewKey) || 'null'); } catch (e) { sv = null; }
+      if (sv && Math.abs(sv.w - W()) < 40 && Math.abs(sv.h - H()) < 40 && sv.k > 0) view = {k: sv.k, x: sv.x, y: sv.y};
+      else fitView();
+    }
+    toolbar();
+    if (selected) { const s2 = byId[selected.id]; select(s2 && s2.g ? s2 : null); } else highlight();
+    first = false;
+    relabel = true;
   }
 
-  // Mô phỏng lực: đẩy nhau (Coulomb), lò xo theo cạnh, kéo nhẹ về tâm; nút cố định (đã kéo / theo file) đứng yên
+  // Đặt nhãn tránh chồng nhau: thử dưới -> trên -> phải -> trái, chọn chỗ đầu tiên không đè nhãn / ô icon khác
+  function placeLabels() {
+    const boxes = nodes.map(n => [sx(n) - R - 6, sy(n) - R - 6, sx(n) + R + 6, sy(n) + R + 6]);
+    const over = (b) => boxes.reduce((t, o) => t + Math.max(0, Math.min(b[2], o[2]) - Math.max(b[0], o[0])) *
+                                                 Math.max(0, Math.min(b[3], o[3]) - Math.max(b[1], o[1])), 0);
+    const hit = (b) => over(b) > 0;
+    const best = (opts) => opts.find(o => !hit(o.b)) || opts.reduce((m, o) => (over(o.b) < over(m.b) ? o : m));
+    // tên vùng: thử 4 góc trong khung (trên trái -> dưới trái -> trên phải -> dưới phải), chọn góc không đè icon / tên vùng khác
+    zones.forEach(z => {
+      if (!z.text) return;
+      const x = z.X * view.k + view.x, y = z.Y * view.k + view.y, w = z.W * view.k, h = z.H * view.k, tw = z.tw, th = 13;
+      if (w < 30 || h < 24) return;                                  // vùng quá nhỏ: tên đang ẩn
+      // khung hẹp hơn tên: căn giữa (tràn ra 2 bên, có viền nền); còn lại thử 4 góc
+      const xs = tw + 16 > w ? [(w - tw) / 2] : [8, w - 8 - tw];
+      const opts = [];
+      [6, h - 6 - th].forEach(ly => xs.forEach(lx => opts.push({lx, ly, b: [x + lx - 3, y + ly - 2, x + lx + tw + 3, y + ly + th + 2]})));
+      const pick = best(opts);
+      z.lx = pick.lx; z.ly = pick.ly;
+      boxes.push(pick.b);
+    });
+    nodes.forEach((n, i) => { boxes[i] = [sx(n) - R, sy(n) - R, sx(n) + R, sy(n) + R]; });
+    const order = nodes.slice().sort((a, b) => sy(a) - sy(b) || sx(a) - sx(b));
+    order.forEach(n => {
+      const x = sx(n), y = sy(n), w = n.tw + 8, h = 14;          // chừa 4px mỗi bên giữa 2 nhãn
+      const opts = [
+        {b: [x - w / 2, y + R + 3, x + w / 2, y + R + 3 + h], a: 'middle', tx: 0, ty: R + 14, p: 'below'},
+        {b: [x - w / 2, y - R - 5 - h, x + w / 2, y - R - 5], a: 'middle', tx: 0, ty: -R - 8, p: 'above'},
+        {b: [x + R + 4, y - h / 2, x + R + 4 + w, y + h / 2], a: 'start', tx: R + 5, ty: 4, p: 'right'},
+        {b: [x - R - 4 - w, y - h / 2, x - R - 4, y + h / 2], a: 'end', tx: -R - 5, ty: 4, p: 'left'},
+      ];
+      const pick = best(opts);
+      n.lpos = pick.p;
+      boxes.push(pick.b);
+      n.text.setAttribute('text-anchor', pick.a);
+      n.text.setAttribute('x', pick.tx);
+      n.text.setAttribute('y', pick.ty);
+    });
+  }
+
+  // Đường gấp khúc bo góc
+  function rounded(pts, r) {
+    const f = v => v.toFixed(1);
+    let d = `M${f(pts[0].x)},${f(pts[0].y)}`;
+    for (let i = 1; i < pts.length - 1; i++) {
+      const p = pts[i - 1], c = pts[i], n = pts[i + 1];
+      const l1 = Math.hypot(c.x - p.x, c.y - p.y), l2 = Math.hypot(n.x - c.x, n.y - c.y), rr = Math.min(r, l1 / 2, l2 / 2);
+      if (rr < 0.5) { d += ` L${f(c.x)},${f(c.y)}`; continue; }
+      d += ` L${f(c.x + (p.x - c.x) / l1 * rr)},${f(c.y + (p.y - c.y) / l1 * rr)}` +
+           ` Q${f(c.x)},${f(c.y)} ${f(c.x + (n.x - c.x) / l2 * rr)},${f(c.y + (n.y - c.y) / l2 * rr)}`;
+    }
+    const z = pts[pts.length - 1];
+    return d + ` L${f(z.x)},${f(z.y)}`;
+  }
+
+  // Đi dây vuông góc (toạ độ màn hình): chọn cạnh ra/vào, dàn cổng trên cạnh, xếp làn cho đoạn chạy song song
+  function routeAll() {
+    const ends = {};
+    const add = (n, side, e, which, other) => { const k = n.id + '|' + side; (ends[k] = ends[k] || []).push({n, side, e, which, other}); };
+    edges.forEach(e => {
+      e.pts = null; e.pa_pt = e.pb_pt = null;
+      if (e.status === 'host') return;
+      const a = byId[e.source], b = byId[e.target];
+      const A = {x: sx(a), y: sy(a)}, B = {x: sx(b), y: sy(b)};
+      if (Math.abs(A.y - B.y) > 2 * R + 6) {                       // khác hàng: đáy nút trên -> đỉnh nút dưới
+        e.mode = 'v';
+        add(a, A.y < B.y ? 'bottom' : 'top', e, 'a', B);
+        add(b, A.y < B.y ? 'top' : 'bottom', e, 'b', A);
+      } else {
+        const lx = Math.min(A.x, B.x), rx = Math.max(A.x, B.x), my = (A.y + B.y) / 2;
+        const blocked = nodes.some(n => n !== a && n !== b && Math.abs(sy(n) - my) < R + 6 && sx(n) > lx + R && sx(n) < rx - R);
+        if (blocked) {                                               // cùng hàng, có nút chắn giữa: vòng phía dưới
+          e.mode = 'u';
+          add(a, 'bottom', e, 'a', B); add(b, 'bottom', e, 'b', A);
+        } else {                                                     // cùng hàng: cạnh phải -> cạnh trái
+          e.mode = 'h';
+          add(a, A.x <= B.x ? 'right' : 'left', e, 'a', B); add(b, A.x <= B.x ? 'left' : 'right', e, 'b', A);
+        }
+      }
+    });
+    Object.values(ends).forEach(list => {
+      const side = list[0].side, horiz = side === 'top' || side === 'bottom';
+      list.sort((p, q) => (horiz ? p.other.x - q.other.x : p.other.y - q.other.y) || p.e.idx - q.e.idx);
+      const c = list.length, sp = c > 1 ? Math.max(4, Math.min(9, (2 * R - 8) / (c - 1))) : 0;
+      list.forEach((p, i) => {
+        const off = (i - (c - 1) / 2) * sp, x = sx(p.n), y = sy(p.n);
+        const pt = side === 'bottom' ? {x: x + off, y: y + R} : side === 'top' ? {x: x + off, y: y - R}
+                 : side === 'right' ? {x: x + R, y: y + off} : {x: x - R, y: y + off};
+        pt.side = side; pt.i = i; pt.c = c; pt.n = p.n;
+        p.e[p.which === 'a' ? 'pa_pt' : 'pb_pt'] = pt;
+      });
+    });
+    const chans = {};
+    edges.forEach(e => {
+      const p = e.pa_pt, q = e.pb_pt;
+      if (!p || !q) return;
+      if (e.mode === 'h') { e.c0 = (p.x + q.x) / 2; e.lo = Math.min(p.y, q.y); e.hi = Math.max(p.y, q.y); }
+      else { e.c0 = e.mode === 'u' ? Math.max(p.y, q.y) + 18 : (p.y + q.y) / 2; e.lo = Math.min(p.x, q.x); e.hi = Math.max(p.x, q.x); }
+      if (e.mode !== 'u' && e.hi - e.lo < 1.5) { e.c = e.c0; return; }       // thẳng hàng: không gấp
+      const k = e.mode + Math.round(e.c0 / 26);
+      (chans[k] = chans[k] || []).push(e);
+    });
+    Object.values(chans).forEach(list => {
+      list.sort((p, q) => p.lo - q.lo || p.hi - q.hi);
+      const laneEnd = [];
+      list.forEach(e => {
+        let l = laneEnd.findIndex(end => end < e.lo - 6);
+        if (l < 0) { l = laneEnd.length; laneEnd.push(0); }
+        laneEnd[l] = e.hi; e.lane = l;
+      });
+      const L = laneEnd.length;
+      list.forEach(e => { e.c = e.mode === 'u' ? e.c0 + e.lane * 7 : e.c0 + (e.lane - (L - 1) / 2) * 7; });
+    });
+    // gần thẳng hàng (lệch < 20px) mà một đầu chỉ có 1 cổng: dời cổng đó cho dây thẳng, khỏi gấp khúc vụn
+    edges.forEach(e => {
+      const p = e.pa_pt, q = e.pb_pt;
+      if (!p || !q || e.mode === 'u') return;
+      const ax = e.mode === 'v' ? 'x' : 'y', cen = pt => (ax === 'x' ? sx(pt.n) : sy(pt.n));
+      if (Math.abs(p[ax] - q[ax]) >= 20) return;
+      if (q.c === 1 && Math.abs(p[ax] - cen(q)) <= R - 2) q[ax] = p[ax];
+      else if (p.c === 1 && Math.abs(q[ax] - cen(p)) <= R - 2) p[ax] = q[ax];
+    });
+    edges.forEach(e => {
+      const p = e.pa_pt, q = e.pb_pt;
+      if (!p || !q) return;
+      if (e.mode === 'h') {
+        const c = Math.max(Math.min(p.x, q.x) + 8, Math.min(Math.max(p.x, q.x) - 8, e.c));
+        e.pts = Math.abs(p.y - q.y) < 1.5 ? [p, q] : [p, {x: c, y: p.y}, {x: c, y: q.y}, q];
+      } else if (e.mode === 'v') {
+        const c = Math.max(Math.min(p.y, q.y) + 10, Math.min(Math.max(p.y, q.y) - 10, e.c));
+        e.pts = Math.abs(p.x - q.x) < 1.5 ? [p, q] : [p, {x: p.x, y: c}, {x: q.x, y: c}, q];
+      } else e.pts = [p, {x: p.x, y: e.c}, {x: q.x, y: e.c}, q];
+    });
+  }
+
+  // Mô phỏng lực (toạ độ thế giới): đẩy nhau, lò xo theo cạnh, kéo nhẹ về tâm; nút cố định đứng yên
   function tick() {
     if (alpha > 0.01) {
-      const k = 120;
+      const k = 150;
       for (let i = 0; i < nodes.length; i++) {
         const a = nodes[i];
         for (let j = i + 1; j < nodes.length; j++) {
           const b = nodes[j];
           let dx = a.x - b.x, dy = a.y - b.y, d2 = dx * dx + dy * dy || 0.01;
-          const f = k * k / d2;
+          if (d2 > 250000) continue;                               // xa hơn 500px: không đẩy (nút lẻ không văng xa)
+          const f = k * k / d2 + (d2 < 8100 ? 1.5 : 0);            // gần hơn 90px: tách mạnh (không chồng icon)
           dx *= f; dy *= f;
           a.vx += dx * 0.02; a.vy += dy * 0.02; b.vx -= dx * 0.02; b.vy -= dy * 0.02;
         }
@@ -138,21 +695,75 @@
         const L = e.status === 'host' ? 90 : 140, f = (d - L) * 0.03;
         a.vx += dx / d * f; a.vy += dy / d * f; b.vx -= dx / d * f; b.vy -= dy / d * f;
       });
+      const deg = {};
+      edges.forEach(e => { deg[e.source] = (deg[e.source] || 0) + 1; deg[e.target] = (deg[e.target] || 0) + 1; });
       nodes.forEach(n => {
-        n.vx += (W() / 2 - n.x) * 0.002; n.vy += (H() / 2 - n.y) * 0.002;
+        const g = deg[n.id] ? 0.002 : 0.01;                       // nút không nối dây: kéo về giữa mạnh hơn
+        n.vx += (W() / 2 - n.x) * g; n.vy += (H() / 2 - n.y) * g;
         if (n.fixed || n === drag) { n.vx = n.vy = 0; return; }
         n.x += Math.max(-20, Math.min(20, n.vx * alpha)); n.y += Math.max(-20, Math.min(20, n.vy * alpha));
         n.vx *= 0.6; n.vy *= 0.6;
-        n.x = Math.max(20, Math.min(W() - 20, n.x)); n.y = Math.max(20, Math.min(H() - 34, n.y));
       });
       alpha *= 0.985;
+      if (++frame % 20 === 0) relabel = true;
+      // bố cục tự sắp (không có toạ độ file) ổn định lần đầu: thu khung nhìn vừa sơ đồ
+      if (!autoFitted && alpha < 0.08 && nodes.some(n => !n.fixed)) { autoFitted = true; fitView(); }
     }
+    if (anim) {
+      const t = Math.min(1, (performance.now() - anim.t0) / 300), e = 1 - Math.pow(1 - t, 3);
+      ['k', 'x', 'y'].forEach(c => { view[c] = anim.from[c] + (anim.to[c] - anim.from[c]) * e; });
+      relabel = true;
+      if (t >= 1) { anim = null; saveView(); }
+    }
+    const portsOn = showPorts || view.k >= 1.8;
+    if (ortho) routeAll();
     edges.forEach(e => {
       const a = byId[e.source], b = byId[e.target];
-      e.line.setAttribute('x1', a.x); e.line.setAttribute('y1', a.y);
-      e.line.setAttribute('x2', b.x); e.line.setAttribute('y2', b.y);
+      const x1 = sx(a), y1 = sy(a), x2 = sx(b), y2 = sy(b);
+      const dx = x2 - x1, dy = y2 - y1, d = Math.sqrt(dx * dx + dy * dy) || 1;
+      let p;
+      if (e.pts) p = rounded(e.pts, 8);
+      else {
+        const cx = (x1 + x2) / 2 - dy / d * e.bend * 2, cy = (y1 + y2) / 2 + dx / d * e.bend * 2;
+        e.cx = cx; e.cy = cy;
+        p = e.bend ? `M${x1.toFixed(1)},${y1.toFixed(1)} Q${cx.toFixed(1)},${cy.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}`
+                   : `M${x1.toFixed(1)},${y1.toFixed(1)} L${x2.toFixed(1)},${y2.toFixed(1)}`;
+      }
+      e.line.setAttribute('d', p);
+      e.under.setAttribute('d', p);
+      e.hit.setAttribute('d', p);
+      // tên interface đặt sát cổng (dây vuông góc: theo cạnh ra; dây thẳng: theo hướng dây)
+      [[e.pa, x1, y1, e.pa_pt], [e.pb, x2, y2, e.pb_pt]].forEach(([t, px, py, pt]) => {
+        if (!t) return;
+        if (!portsOn || d < 4 * R + 30) { t.setAttribute('display', 'none'); return; }
+        t.removeAttribute('display');
+        if (e.pts && pt) {
+          // cổng nửa trái / trên ghi về phía trái / trên, nửa còn lại phía kia; cổng sát nhau xếp so le theo hàng
+          const first = pt.i < pt.c / 2, row = first ? pt.i : pt.c - 1 - pt.i;
+          let x, y, anchor;
+          if (pt.side === 'top' || pt.side === 'bottom') {
+            const dir = pt.side === 'bottom' ? 1 : -1;
+            const clash = pt.n.lpos === (dir > 0 ? 'below' : 'above');     // tên thiết bị cùng phía: lùi ra ngoài
+            x = pt.x + (first ? -3 : 3); y = pt.y + dir * ((clash ? 26 : 10) + row * 11) + (dir < 0 ? 0 : 2); anchor = first ? 'end' : 'start';
+          } else {
+            const dir = pt.side === 'right' ? 1 : -1;
+            x = pt.x + dir * (5 + row * 30); y = pt.y + (first ? -5 : 9); anchor = dir > 0 ? 'start' : 'end';
+          }
+          t.setAttribute('text-anchor', anchor);
+          t.setAttribute('x', x.toFixed(1));
+          t.setAttribute('y', y.toFixed(1));
+          return;
+        }
+        const vx = (e.bend ? e.cx : (px === x1 ? x2 : x1)) - px, vy = (e.bend ? e.cy : (py === y1 ? y2 : y1)) - py;
+        const vl = Math.sqrt(vx * vx + vy * vy) || 1, off = R + 18;
+        t.setAttribute('text-anchor', 'middle');
+        t.setAttribute('x', (px + vx / vl * off).toFixed(1));
+        t.setAttribute('y', (py + vy / vl * off).toFixed(1));
+      });
     });
-    nodes.forEach(n => n.g.setAttribute('transform', `translate(${n.x.toFixed(1)},${n.y.toFixed(1)})`));
+    placeZones();
+    nodes.forEach(n => n.g.setAttribute('transform', `translate(${sx(n).toFixed(1)},${sy(n).toFixed(1)})`));
+    if (relabel) { relabel = false; placeLabels(); }
     requestAnimationFrame(tick);
   }
 
@@ -162,27 +773,127 @@
     localStorage.setItem(storeKey, JSON.stringify(p));
   }
 
+  svg.addEventListener('mousedown', ev => {
+    panned = false;
+    if (drag) return;
+    pan = {x: ev.clientX, y: ev.clientY, vx: view.x, vy: view.y, bg: ev.target === svg || !!(ev.target.closest && ev.target.closest('#m-gz'))};
+    anim = null;
+    svg.style.cursor = 'grabbing';
+  });
   svg.addEventListener('mousemove', ev => {
-    if (!drag) return;
-    const b = svg.getBoundingClientRect();
-    drag.x = ev.clientX - b.left; drag.y = ev.clientY - b.top;
-    moved = true; alpha = Math.max(alpha, 0.3);
+    if (drag) {
+      const w = toWorld(ev);
+      drag.x = w.x; drag.y = w.y;
+      moved = true; alpha = Math.max(alpha, 0.3); relabel = true;
+    } else if (pan) {
+      if (Math.abs(ev.clientX - pan.x) + Math.abs(ev.clientY - pan.y) > 3) pan.moved = true;
+      view.x = pan.vx + ev.clientX - pan.x;
+      view.y = pan.vy + ev.clientY - pan.y;
+    }
   });
   window.addEventListener('mouseup', () => {
     if (drag && moved) { drag.fixed = true; save(); }
-    drag = null;
+    if (pan) {
+      relabel = true; svg.style.cursor = 'grab'; panned = !!pan.moved;
+      if (pan.moved) saveView(); else if (pan.bg && selected) select(null);   // bấm nền: bỏ chọn
+    }
+    drag = null; pan = null;
   });
-  const reset = document.getElementById('m-reset');
-  if (reset) reset.addEventListener('click', () => {
+  svg.addEventListener('wheel', ev => {
+    ev.preventDefault();
+    const b = svg.getBoundingClientRect();
+    anim = null;
+    zoomAt(Math.exp(-ev.deltaY * 0.0015), ev.clientX - b.left, ev.clientY - b.top);
+    clearTimeout(svg._sv); svg._sv = setTimeout(saveView, 400);
+  }, {passive: false});
+
+  // tìm thiết bị: Enter / chọn trong danh sách -> chọn + đưa vào giữa; khớp một phần thì lấy kết quả đầu tiên
+  const search = document.getElementById('m-search');
+  if (search) {
+    const find = () => {
+      const q = search.value.trim().toLowerCase();
+      if (!q) return;
+      const n = nodes.find(m => m.label.toLowerCase() === q) || nodes.find(m => m.label.toLowerCase().includes(q));
+      search.classList.toggle('is-invalid', !n);
+      if (n) select(n, true);
+    };
+    search.addEventListener('change', find);
+    search.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); find(); } });
+    search.addEventListener('input', () => search.classList.remove('is-invalid'));
+  }
+  const zsel = document.getElementById('m-zone');
+  if (zsel) zsel.addEventListener('change', () => {
+    zoneFocus = zsel.value === '' ? null : zones[+zsel.value] || null;
+    if (zoneFocus) zoomToZone(zoneFocus); else fitView();
+    if (selected) select(null); else highlight();
+  });
+  // phím tắt: "/" = tìm, Esc = bỏ chọn / bỏ lọc, F = vừa màn hình (khi không gõ chữ)
+  document.addEventListener('keydown', ev => {
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((ev.target.tagName || '')) || ev.target.isContentEditable;
+    if (ev.key === 'Escape') {
+      if (selected) select(null);
+      else if (statusFilter.size || zoneFocus) { statusFilter.clear(); zoneFocus = null; if (zsel) zsel.value = ''; toolbar(); highlight(); }
+    } else if (!typing && ev.key === '/' && search) { ev.preventDefault(); search.focus(); }
+    else if (!typing && (ev.key === 'f' || ev.key === 'F') && !ev.ctrlKey && !ev.metaKey) fitView();
+  });
+  // toàn màn hình: cả thẻ bản đồ; khung vẽ chiếm phần còn lại của màn hình
+  const fullBtn = document.getElementById('m-full');
+  const card = svg.closest ? svg.closest('.card') : null;
+  if (fullBtn && card && card.requestFullscreen) {
+    fullBtn.addEventListener('click', () => {
+      if (document.fullscreenElement) document.exitFullscreen(); else card.requestFullscreen();
+    });
+    document.addEventListener('fullscreenchange', () => {
+      const on = document.fullscreenElement === card;
+      card.classList.toggle('overflow-auto', on);
+      card.style.background = on ? 'var(--tblr-bg-surface, #fff)' : '';
+      const bar = document.getElementById('m-bar'), head = card.querySelector('.card-header'), foot = card.querySelector('.card-footer');
+      const used = [bar, head, foot].reduce((t, x) => t + (x ? x.offsetHeight : 0), 0);
+      svg.style.height = on ? (window.innerHeight - used) + 'px' : 'max({{ height|default:680 }}px, 72vh)';
+      fullBtn.innerHTML = on ? '<i class="mdi mdi-fullscreen-exit"></i>' : '<i class="mdi mdi-fullscreen"></i>';
+      setTimeout(fitView, 50);
+    });
+  } else if (fullBtn) fullBtn.style.display = 'none';
+  window.addEventListener('resize', () => { relabel = true; });
+  const btn = (id, fn) => { const b = document.getElementById(id); if (b) b.addEventListener('click', fn); };
+  btn('m-zin', () => zoomAt(1.3, W() / 2, H() / 2));
+  btn('m-zout', () => zoomAt(1 / 1.3, W() / 2, H() / 2));
+  btn('m-fit', fitView);
+  btn('m-zones', ev => {
+    showZones = !showZones;
+    ev.currentTarget.classList.toggle('active', showZones);
+    const gz = document.getElementById('m-gz');
+    if (gz) gz.setAttribute('display', showZones ? '' : 'none');
+  });
+  const rb = document.getElementById('m-route');
+  if (rb) rb.classList.toggle('active', ortho);
+  btn('m-route', ev => {
+    ortho = !ortho;
+    localStorage.setItem('nbmon-map-route', ortho ? 'ortho' : 'straight');
+    ev.currentTarget.classList.toggle('active', ortho);
+    if (!ortho) edges.forEach(e => { e.pts = null; });
+  });
+  btn('m-ports', ev => { showPorts = !showPorts; ev.currentTarget.classList.toggle('active', showPorts); });
+  btn('m-reset', () => {
     localStorage.removeItem(storeKey); pos = {};
-    const fitted = fitLayout();
+    view = {k: 1, x: 0, y: 0};
+    zoneFocus = null;
+    const zs0 = document.getElementById('m-zone');
+    if (zs0) zs0.value = '';
+    let fitted = fitLayout();
+    if (!Object.keys(fitted).length) fitted = layered(nodes, edges);
+    const gz = document.getElementById('m-gz');
+    if (gz) { gz.innerHTML = ''; drawZones(gz); }
     nodes.forEach(n => {
       const f = fitted[n.id];
       n.fixed = !!f;
       n.x = f ? f.x : W() / 2 + (Math.random() - 0.5) * 300;
       n.y = f ? f.y : H() / 2 + (Math.random() - 0.5) * 300;
     });
-    alpha = 1;
+    alpha = nodes.every(n => n.fixed) ? 0.05 : 1; relabel = true;
+    fitView();
+    toolbar();
+    if (selected) select(null); else highlight();
   });
 
   function load() {

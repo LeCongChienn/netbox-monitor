@@ -117,6 +117,11 @@ groups = [
         _item('Inventory settings', link='plugins:netbox_monitor:inventory_settings',
               permissions=['netbox_monitor.change_inventorysettings']),
         _item('System status', link='plugins:netbox_monitor:system', permissions=['core.view_job']),
+        # Xoá dữ liệu theo nhóm + rollback (view tự kiểm tra superuser)
+        _item('Clear data', link='plugins:netbox_monitor:clear', permissions=['netbox_monitor.delete_clearbatch'],
+              buttons=[_button('History & rollback', 'mdi mdi-backup-restore',
+                               link='plugins:netbox_monitor:clear_history',
+                               permissions=['netbox_monitor.delete_clearbatch'])]),
     )),
 ]
 

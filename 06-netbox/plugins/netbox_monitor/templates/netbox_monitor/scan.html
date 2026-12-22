@@ -96,9 +96,9 @@
       <h2 class="card-header">What runs automatically</h2>
       <div class="card-body small">
         <ul class="mb-0">
-          <li><strong>Health check</strong> — mỗi phút, tự động (giám sát ping / cổng / SNMP / SSH / Docker).</li>
+          <li><strong>Health check</strong> — mỗi phút, tự động (giám sát ping / cổng / SNMP / SSH).</li>
           <li><strong>Scan, Zabbix sync</strong> — chỉ chạy khi bấm <em>Start scan</em>, hoặc đặt lịch bằng ô <em>Recurs every</em> trong form.</li>
-          <li><strong>Máy mới</strong> do Scan tìm thấy không tự tạo: duyệt ở <a href="{% url 'plugins:netbox_monitor:scan_review' %}">Review new hosts</a>.</li>
+          <li><strong>Máy mới</strong> do Scan tìm thấy được <strong>thêm thẳng vào NetBox</strong> (ô "Add new hosts to NetBox automatically"; máy chưa xác minh gắn tag <code>scan-unverified</code>). Tắt ô đó thì máy mới chờ duyệt ở <a href="{% url 'plugins:netbox_monitor:scan_review' %}">Review new hosts</a>.</li>
           <li><strong>Inventory sync</strong> (vCenter / Proxmox / BMC) — nút riêng ở <a href="{% url 'plugins:netbox_monitor:inventory_overview' %}">Inventory sync</a>.</li>
         </ul>
       </div>

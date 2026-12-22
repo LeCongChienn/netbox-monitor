@@ -50,7 +50,8 @@ ROLES = [
     ('load-balancer', 'Load balancer', '9c27b0', r'load.?balanc|\bf5\b|haproxy|\blb\d*\b'),
     ('router', 'Router', '3f51b5', r'router|\bgateway\b|\bgw\d*\b|mikrotik|routeros|\bedge\b|\bisr\b|\basr\b|\bmx\d|'
                                    r'\bv?mx\b|vios|iosv|csr1000|xrv|ios-?xr|vyos|dynamips|\brt?\d+\b'),
-    ('switch', 'Switch', '2196f3', r'switch|\bsw\d*\b|catalyst|nexus|nxos|\bcore\b|distribution|\baccess\b|\bl[23]\b|'
+    ('switch', 'Switch', '2196f3', r'switch|\bsw\d*\b|catalyst|nexus|nxos|\bcore[-_]?\d*\b|distribution|\baccess\b|\bl[23]\b|'
+                                   r'\bacc[-_]?\d*\b|\bdist[-_]?\d*\b|\bagg[-_]?\d*\b|\btor[-_]?\d*\b|'
                                    r'leaf|spine|ceos|veos|arista|srlinux|\bsrl\d*\b|cumulus|sonic|iosvl2'),
     ('access-point', 'Access point', '00bcd4', r'access.?point|\bap\d*\b|wireless|wi-?fi|\bwlc\b'),
     ('storage', 'Storage', '795548', r'storage|\bnas\d*\b|\bsan\d*\b|netapp|synology'),
@@ -70,6 +71,14 @@ NETWORK_SHAPE = re.compile(r'cisco|network|router|switch|firewall|server|rack|cl
                            r'storage|workstation|computer|pc|laptop|mainframe|hub|modem|wireless|load_balancer', re.I)
 
 
+def _hex_color(v):
+    """'#FF0000' / 'ff0000' / '#f00' -> 'ff0000' (Cable.color của NetBox); giá trị khác -> ''."""
+    v = (v or '').strip().lstrip('#').lower()
+    if re.fullmatch(r'[0-9a-f]{3}', v):
+        v = ''.join(ch * 2 for ch in v)
+    return v if re.fullmatch(r'[0-9a-f]{6}', v) else ''
+
+
 def guess_role(*texts):
     """Ưu tiên: 'role=<slug>' (file xuất từ NetBox) > gợi ý hình / master / kiểu > tên."""
     for text in texts:
@@ -85,17 +94,30 @@ def guess_role(*texts):
     return DEFAULT_ROLE
 
 
+NAME_MAX = 64                                   # Device.name của NetBox
+# Chữ ẩn trong nhãn HTML (draw.io để lại khi dán: màu trong suốt, cỡ chữ 1px, display:none)
+HIDDEN_SPAN = re.compile(r'(?is)<(span|font|div)\b[^>]*style="[^"]*(?:rgba\([^)]*,\s*0(?:\.0+)?\s*\)|'
+                         r'font-size:\s*[01](?:\.\d+)?px|display:\s*none|visibility:\s*hidden)[^"]*"[^>]*>.*?</\1>')
+JUNK_LINE = re.compile(r'%[0-9A-Fa-f]{2}.*%[0-9A-Fa-f]{2}.*%[0-9A-Fa-f]{2}|^[<{\[]|mxGraphModel|mxCell')
+
+
 def clean_label(value):
-    """Nhãn (có thể là HTML của draw.io) -> (tên = dòng đầu, mô tả = các dòng sau)."""
+    """Nhãn (có thể là HTML của draw.io) -> (tên = dòng đầu, mô tả = các dòng sau).
+    Bỏ chữ ẩn và dòng rác (chuỗi URL-encode / XML dán nhầm) - không bao giờ thành tên thiết bị."""
     if not value:
         return '', ''
-    text = re.sub(r'(?i)<br\s*/?>|</(div|p|li|tr|h\d)>', '\n', str(value))
+    text = str(value)
+    for _ in range(3):                              # span lồng nhau
+        text, n = HIDDEN_SPAN.subn('', text)
+        if not n:
+            break
+    text = re.sub(r'(?i)<br\s*/?>|</?(div|p|li|tr|h\d)\b[^>]*>', '\n', text)     # mở / đóng khối = xuống dòng
     text = html.unescape(re.sub(r'<[^>]+>', '', text)).replace('\xa0', ' ')
     lines = [re.sub(r'\s+', ' ', ln).strip() for ln in text.splitlines()]
-    lines = [ln for ln in lines if ln]
+    lines = [ln for ln in lines if ln and not JUNK_LINE.search(ln)]
     if not lines:
         return '', ''
-    return lines[0][:64], ' · '.join(lines[1:])[:200]
+    return lines[0][:NAME_MAX], ' · '.join(lines[1:])[:200]
 
 
 def split_ifaces(label):
@@ -145,6 +167,7 @@ class Builder:
         self.names = {}           # tên thường -> số lần
         self.links = []
         self.warnings = []
+        self.zones = []           # vùng của sơ đồ (khung zone / nhóm): chỉ để vẽ lại, không tạo đối tượng NetBox
 
     def node(self, nid, label='', role_hint='', x=None, y=None, description='', force=True):
         name, desc = clean_label(label)
@@ -156,10 +179,17 @@ class Builder:
             return self.nodes[nid]
         if len(self.nodes) >= MAX_NODES:
             raise MapFormatError(f'Too many nodes (max {MAX_NODES})')
+        name = name[:NAME_MAX]
         key = name.lower()
         if key in self.names:
-            self.names[key] += 1
-            new = f'{name}-{self.names[key]}'
+            n = self.names[key]
+            while True:                             # hậu tố -2, -3...; cắt bớt tên để tổng <= 64 ký tự
+                n += 1
+                suffix = f'-{n}'
+                new = name[:NAME_MAX - len(suffix)] + suffix
+                if new.lower() not in self.names:
+                    break
+            self.names[key] = n
             self.warnings.append(f'Duplicate name "{name}" renamed to "{new}"')
             name = new
             self.names[name.lower()] = 1
@@ -170,7 +200,7 @@ class Builder:
         self.nodes[nid] = n
         return n
 
-    def link(self, a, b, label='', a_if='', b_if=''):
+    def link(self, a, b, label='', a_if='', b_if='', color=''):
         na, nb = self.nodes.get(a), self.nodes.get(b)
         if na is None or nb is None or na is nb:
             return
@@ -179,13 +209,16 @@ class Builder:
         if not (a_if or b_if) and label:
             a_if, b_if = split_ifaces(label)
         self.links.append({'a': na['name'], 'a_if': (a_if or '')[:64], 'b': nb['name'], 'b_if': (b_if or '')[:64],
-                           'label': clean_label(label)[0][:100]})
+                           'label': clean_label(label)[0][:100], 'color': _hex_color(color)})
 
     def result(self):
         if not self.nodes:
             raise MapFormatError(f'No network nodes found in this {self.fmt} file')
-        return {'format': self.fmt, 'nodes': list(self.nodes.values()), 'links': self.links,
-                'warnings': self.warnings}
+        out = {'format': self.fmt, 'nodes': list(self.nodes.values()), 'links': self.links,
+               'warnings': self.warnings}
+        if self.zones:
+            out['zones'] = self.zones
+        return out
 
 
 # --------------------------------------------------------------------------------------------- draw.io
@@ -210,81 +243,403 @@ def _drawio_models(root):
     return pages
 
 
-def parse_drawio(root, fmt='draw.io'):
+def _pick_page(pages, page):
+    """page: '' = trang đầu; số thứ tự (1, 2...) hoặc tên trang (không phân biệt hoa thường / khoảng trắng)."""
+    names = ', '.join(f'{i}. "{n.strip() or "(no name)"}"' for i, (n, _) in enumerate(pages, 1))
+    page = (page or '').strip()
+    if not page:
+        return 0
+    if page.isdigit() and 1 <= int(page) <= len(pages):
+        return int(page) - 1
+    for i, (n, _) in enumerate(pages):
+        if n.strip().lower() == page.lower():
+            return i
+    raise MapFormatError(f'Page "{page}" not found. Pages in this file: {names}')
+
+
+def _style(s):
+    out = {}
+    for tok in (s or '').split(';'):
+        k, sep, v = tok.partition('=')
+        if k:
+            out[k.strip()] = v.strip() if sep else ''
+    return out
+
+
+class _Box:
+    __slots__ = ('id', 'x0', 'y0', 'x1', 'y1')
+
+    def __init__(self, cid, x, y, w, h):
+        self.id, self.x0, self.y0, self.x1, self.y1 = cid, x, y, x + (w or 0), y + (h or 0)
+
+    @property
+    def cx(self):
+        return (self.x0 + self.x1) / 2
+
+    @property
+    def cy(self):
+        return (self.y0 + self.y1) / 2
+
+    @property
+    def area(self):
+        return max(self.x1 - self.x0, 1) * max(self.y1 - self.y0, 1)
+
+    @property
+    def size(self):
+        return max(self.x1 - self.x0, self.y1 - self.y0)
+
+    def contains(self, x, y, margin=0.0):
+        return self.x0 - margin <= x <= self.x1 + margin and self.y0 - margin <= y <= self.y1 + margin
+
+    def dist(self, x, y):
+        dx = max(self.x0 - x, 0, x - self.x1)
+        dy = max(self.y0 - y, 0, y - self.y1)
+        return (dx * dx + dy * dy) ** 0.5
+
+
+def parse_drawio(root, fmt='draw.io', page=''):
+    """draw.io -> topology. Hiểu cả sơ đồ "vẽ để trình bày", không chỉ sơ đồ vẽ chuẩn:
+      - Thiết bị = hình mạng (icon / ảnh / shape cisco, server, firewall...) hoặc hình thường có nhãn được nối dây.
+      - Tên: nhãn của chính hình; icon không có nhãn -> lấy ô chữ rời gần nhất (ưu tiên bên dưới / bên phải).
+      - Khung (hình chứa thiết bị: cặp HA, zone, nhóm) KHÔNG phải thiết bị.
+      - Đầu dây: dính vào thiết bị -> thiết bị đó; dính vào khung -> thiết bị trong khung gần điểm nối nhất;
+        dính vào ô tên -> thiết bị mang tên đó; lơ lửng -> theo toạ độ (trong hình / khung nhỏ nhất chứa điểm /
+        thiết bị gần nhất trong ngưỡng).
+      - Chú thích (legend): đoạn dây ngắn không nối gì + ô chữ bên cạnh -> nhãn cable theo màu / nét dây.
+    """
     pages = _drawio_models(root)
     if not pages:
         raise MapFormatError('draw.io file has no diagram page')
+    idx = _pick_page(pages, page)
     b = Builder(fmt)
     if len(pages) > 1:
-        b.warnings.append(f'{len(pages)} pages: only the first page "{pages[0][0]}" was imported')
-    cells = {}
-    for c in pages[0][1].iter():
-        if _local(c.tag) in ('mxCell', 'object', 'UserObject'):
-            cell = c if _local(c.tag) == 'mxCell' else next((x for x in c if _local(x.tag) == 'mxCell'), None)
-            if cell is None:
-                continue
-            cid = c.get('id') or cell.get('id')
-            label = c.get('label') if _local(c.tag) != 'mxCell' else c.get('value')
-            geo = next((g for g in cell if _local(g.tag) == 'mxGeometry'), None)
-            cells[cid] = {'id': cid, 'parent': cell.get('parent'), 'style': cell.get('style') or '',
-                          'value': label or '', 'vertex': cell.get('vertex') == '1', 'edge': cell.get('edge') == '1',
-                          'source': cell.get('source'), 'target': cell.get('target'),
-                          'x': _num(geo.get('x')) if geo is not None else None,
-                          'y': _num(geo.get('y')) if geo is not None else None,
-                          'w': _num(geo.get('width')) if geo is not None else None,
-                          'h': _num(geo.get('height')) if geo is not None else None,
-                          'tooltip': c.get('tooltip') or ''}
+        others = ', '.join(f'{i}. "{n.strip()}"' for i, (n, _) in enumerate(pages, 1) if i - 1 != idx)
+        b.warnings.append(f'{len(pages)} pages: imported page {idx + 1} "{pages[idx][0].strip()}" only '
+                          f'(choose another with the "Page" field: {others})')
 
-    def absolute(cid):
+    # ---------------------------------------------------------------- đọc mọi cell
+    cells = {}
+    for c in pages[idx][1].iter():
+        if _local(c.tag) not in ('mxCell', 'object', 'UserObject'):
+            continue
+        cell = c if _local(c.tag) == 'mxCell' else next((x for x in c if _local(x.tag) == 'mxCell'), None)
+        if cell is None:
+            continue
+        cid = c.get('id') or cell.get('id')
+        label = c.get('label') if _local(c.tag) != 'mxCell' else c.get('value')
+        geo = next((g for g in cell if _local(g.tag) == 'mxGeometry'), None)
+        pts = {}
+        if geo is not None:
+            for mp in geo:
+                if _local(mp.tag) == 'mxPoint' and mp.get('as') in ('sourcePoint', 'targetPoint'):
+                    pts[mp.get('as')] = (_num(mp.get('x')) or 0.0, _num(mp.get('y')) or 0.0)
+                elif _local(mp.tag) == 'Array' and mp.get('as') == 'points':
+                    pts['points'] = [(_num(q.get('x')) or 0.0, _num(q.get('y')) or 0.0) for q in mp
+                                     if _local(q.tag) == 'mxPoint']
+        cells[cid] = {'id': cid, 'parent': cell.get('parent'), 'style': cell.get('style') or '',
+                      'value': label or '', 'vertex': cell.get('vertex') == '1', 'edge': cell.get('edge') == '1',
+                      'source': cell.get('source'), 'target': cell.get('target'), 'pts': pts,
+                      'x': _num(geo.get('x')) if geo is not None else None,
+                      'y': _num(geo.get('y')) if geo is not None else None,
+                      'w': _num(geo.get('width')) if geo is not None else None,
+                      'h': _num(geo.get('height')) if geo is not None else None,
+                      'tooltip': c.get('tooltip') or ''}
+
+    def offset(cid):
+        """Toạ độ gốc của hệ toạ độ cell con (cộng dồn vị trí các vertex cha)."""
         x = y = 0.0
         seen = set()
         while cid in cells and cid not in seen:
             seen.add(cid)
             c = cells[cid]
-            if c['edge']:
+            if c['edge'] or not c['vertex']:
                 break
             x += c['x'] or 0
             y += c['y'] or 0
             cid = c['parent']
         return x, y
 
-    def is_container(c):
-        s = c['style']
-        return 'swimlane' in s or 'group' in s.split(';') or 'container=1' in s
+    boxes = {}
+    for c in cells.values():
+        if c['vertex'] and c['id'] not in ('0', '1'):
+            px, py = offset(c['parent'])
+            boxes[c['id']] = _Box(c['id'], px + (c['x'] or 0), py + (c['y'] or 0), c['w'] or 0, c['h'] or 0)
 
+    # ---------------------------------------------------------------- phân loại vertex
     edge_labels = {}
+    icons, plains, texts, frames = [], [], [], []
     for c in cells.values():
-        if c['vertex'] and c['parent'] in cells and cells[c['parent']]['edge']:
+        if not c['vertex'] or c['id'] not in boxes:
+            continue
+        if c['parent'] in cells and cells[c['parent']]['edge']:
             edge_labels.setdefault(c['parent'], []).append(c['value'])
-    for c in cells.values():
-        if not c['vertex'] or c['id'] in ('0', '1') or (c['parent'] in cells and cells[c['parent']]['edge']):
             continue
-        s = c['style']
-        if s.startswith('text;') or 'edgeLabel' in s or is_container(c):
-            continue
+        s, st = c['style'], _style(c['style'])
         name, _ = clean_label(c['value'])
-        if not name and not NETWORK_SHAPE.search(s):
-            continue                       # hình trang trí không nhãn
-        x, y = absolute(c['id'])
-        b.node(c['id'], c['value'], role_hint=s, x=x + (c['w'] or 0) / 2, y=y + (c['h'] or 0) / 2,
-               description=c['tooltip'])
+        if 'edgeLabel' in st or s.startswith('text;') or 'text' in st or \
+                (st.get('fillColor') == 'none' and st.get('strokeColor') == 'none'):
+            if name:
+                texts.append(c['id'])
+            continue
+        if 'swimlane' in s or 'group' in st or st.get('container') == '1':
+            frames.append(c['id'])
+        elif NETWORK_SHAPE.search(s):
+            icons.append(c['id'])
+        else:
+            plains.append(c['id'])
 
-    def owner(cid):
-        """Đầu dây nối vào hình con (cổng) -> leo lên tới node."""
+    # hình thường chứa thiết bị (icon hoặc hình có nhãn) / chứa hình khác -> khung, không phải thiết bị
+    def inside(inner, outer):
+        a, o = boxes[inner], boxes[outer]
+        return inner != outer and o.contains(a.cx, a.cy) and a.area < o.area
+
+    for pid in list(plains):
+        if any(inside(i, pid) for i in icons) or any(inside(q, pid) for q in plains if q != pid):
+            plains.remove(pid)
+            frames.append(pid)
+    plains = [pid for pid in plains if clean_label(cells[pid]['value'])[0]]       # hình thường không nhãn: trang trí
+
+    # ---------------------------------------------------------------- tên cho icon không nhãn: ô chữ rời gần nhất
+    name_of, text_owner = {}, {}
+    label_src = {c: cells[c]['value'] for c in icons + plains}       # nhãn đầy đủ: dòng 2+ = mô tả (IP, model...)
+    for iid in icons:
+        name_of[iid] = clean_label(cells[iid]['value'])[0]
+    unnamed = [i for i in icons if not name_of[i]]
+    pairs = []
+    for iid in unnamed:
+        bx = boxes[iid]
+        limit = max(60.0, 0.6 * bx.size)
+        for tid in texts:
+            tb = boxes[tid]
+            d = bx.dist(tb.cx, tb.cy)
+            if tb.cy < bx.y0:                       # chữ nằm trên icon: kém ưu tiên hơn chữ bên dưới / bên phải
+                d += 0.5 * (bx.y1 - bx.y0)
+            if d <= limit:
+                pairs.append((d, iid, tid))
+    for d, iid, tid in sorted(pairs, key=lambda t: t[0]):
+        if not name_of[iid] and tid not in text_owner:
+            name_of[iid] = clean_label(cells[tid]['value'])[0]
+            text_owner[tid] = iid
+            label_src[iid] = cells[tid]['value']
+    named_from_text = len(text_owner)
+
+    # ---------------------------------------------------------------- dò đầu dây
+    devs = icons + plains
+    for pid in plains:
+        name_of[pid] = clean_label(cells[pid]['value'])[0]
+    sizes = sorted(boxes[d].size for d in devs) or [100.0]
+    snap = max(40.0, 0.6 * sizes[len(sizes) // 2])      # ngưỡng "gần" = 60% kích thước thiết bị điển hình
+    members = {}
+    for fid in frames + [p for p in boxes if p not in devs and p not in frames and p not in texts]:
+        members[fid] = [d for d in devs if inside(d, fid)]
+    big = max(3, len(devs) // 2)                        # khung chứa quá nửa sơ đồ (khung trang / zone lớn): không dò
+
+    def nearest(cands, x, y, limit=None):
+        best = min(cands, key=lambda d: boxes[d].dist(x, y), default=None)
+        if best is None or (limit is not None and boxes[best].dist(x, y) > limit):
+            return None
+        return best
+
+    def at_point(x, y):
+        hit = [d for d in devs if boxes[d].contains(x, y, 8)]
+        if hit:
+            return nearest(hit, x, y), 'shape'
+        for tid, iid in text_owner.items():
+            if boxes[tid].contains(x, y, 8):
+                return iid, 'label'
+        holders = sorted((f for f in members if boxes[f].contains(x, y, 15)), key=lambda f: boxes[f].area)
+        if holders and members[holders[0]] and len(members[holders[0]]) <= big:
+            return nearest(members[holders[0]], x, y), 'frame'
+        return nearest(devs, x, y, snap), 'near'
+
+    def attach_point(c, end, other_xy):
+        """Điểm nối trên hình đích (exitX/entryX của style) / điểm mxPoint / điểm gần đầu kia nhất."""
+        st = _style(c['style'])
+        tid = c['source' if end == 'a' else 'target']
+        kx, ky = ('exitX', 'exitY') if end == 'a' else ('entryX', 'entryY')
+        if tid in boxes and kx in st and ky in st:
+            bx = boxes[tid]
+            return bx.x0 + _num(st[kx]) * (bx.x1 - bx.x0), bx.y0 + _num(st[ky]) * (bx.y1 - bx.y0)
+        pt = c['pts'].get('sourcePoint' if end == 'a' else 'targetPoint')
+        if pt and (tid not in boxes or boxes[tid].contains(*pt, 30)):
+            return pt
+        return other_xy
+
+    def resolve(c, end):
+        tid = c['source' if end == 'a' else 'target']
+        way = c['pts'].get('points') or []
+        other = c['pts'].get('targetPoint' if end == 'a' else 'sourcePoint')
+        near_xy = (way[0] if end == 'a' else way[-1]) if way else other
         seen = set()
-        while cid and cid not in b.nodes and cid in cells and cid not in seen:
-            seen.add(cid)
-            cid = cells[cid]['parent']
-        return cid if cid in b.nodes else None
+        cur = tid
+        while cur and cur in cells and cur not in seen:   # đầu dây dính vào hình con (cổng) -> leo lên
+            seen.add(cur)
+            if cur in devs:
+                return cur, 'shape'
+            if cur in text_owner:
+                return text_owner[cur], 'label'
+            if cur in members:
+                break
+            cur = cells[cur]['parent']
+        if tid in members and members[tid] and len(members[tid]) <= big:
+            xy = attach_point(c, end, near_xy)
+            if xy is None:
+                xy = (boxes[tid].cx, boxes[tid].cy)
+            return nearest(members[tid], *xy), 'frame'
+        xy = attach_point(c, end, None)
+        if xy is None:
+            return None, ''
+        return at_point(*xy)
 
-    for c in cells.values():
-        if c['edge']:
-            a, z = owner(c['source']), owner(c['target'])
-            if a and z:
-                label = c['value'] or ' '.join(clean_label(v)[0] for v in edge_labels.get(c['id'], []))
-                b.link(a, z, label)
-            elif c['source'] or c['target']:
-                b.warnings.append(f'Connector {c["id"]} is not attached to two devices: skipped')
+    def raw_end(c, end):
+        tid = c['source' if end == 'a' else 'target']
+        xy = attach_point(c, end, None)
+        if xy is None and tid in boxes:
+            xy = (boxes[tid].cx, boxes[tid].cy)
+        return xy
+
+    def is_divider(c):
+        """Đường kẻ trang trí: hai đầu nằm trên hai cạnh đối diện của CÙNG một hình (kẻ ngang / dọc chia khung)."""
+        p1, p2 = raw_end(c, 'a'), raw_end(c, 'b')
+        if not p1 or not p2:
+            return False
+        for bid, bx in boxes.items():
+            # sai số vẽ tay: 25px, khung lớn tới 3% cạnh ngắn (tối đa 50px)
+            m = min(50.0, max(25.0, 0.03 * min(bx.x1 - bx.x0, bx.y1 - bx.y0)))
+            if bid in devs or not (bx.contains(*p1, m) and bx.contains(*p2, m)):
+                continue
+            on = lambda p: (abs(p[0] - bx.x0) <= m, abs(p[0] - bx.x1) <= m, abs(p[1] - bx.y0) <= m, abs(p[1] - bx.y1) <= m)
+            a, z = on(p1), on(p2)
+            if (a[0] and z[1]) or (a[1] and z[0]) or (a[2] and z[3]) or (a[3] and z[2]):
+                return True
+        return False
+
+    edges = [c for c in cells.values() if c['edge']]
+    dividers = [c for c in edges if is_divider(c)]
+    edges = [c for c in edges if c not in dividers]
+    resolved, unresolved, by_frame, by_pos, same = [], [], 0, 0, 0
+    for c in edges:
+        (a, how_a), (z, how_z) = resolve(c, 'a'), resolve(c, 'b')
+        if a and z and a != z:
+            resolved.append((c, a, z))
+            by_frame += 'frame' in (how_a, how_z)
+            by_pos += bool({how_a, how_z} & {'near', 'label'}) or (not c['source'] or not c['target'])
+        elif a and z:
+            same += 1
+        else:
+            unresolved.append(c)
+
+    # ---------------------------------------------------------------- chú thích: màu / nét dây -> ý nghĩa
+    def line_key(c):
+        st = _style(c['style'])
+        return (st.get('strokeColor', '').lower(), st.get('dashed', '0') == '1', st.get('shape', ''))
+
+    legend, legend_txt = {}, set()
+    for c in unresolved:
+        p1, p2 = c['pts'].get('sourcePoint'), c['pts'].get('targetPoint')
+        if not p1 or not p2 or abs(p1[0] - p2[0]) + abs(p1[1] - p2[1]) > 250:
+            continue
+        ly, lx = (p1[1] + p2[1]) / 2, max(p1[0], p2[0])
+        cand = [t for t in texts if t not in text_owner and abs(boxes[t].cy - ly) < 40
+                and -20 < boxes[t].x0 - lx < 200]
+        if cand:
+            t = min(cand, key=lambda t: boxes[t].x0 - lx)
+            legend.setdefault(line_key(c), clean_label(cells[t]['value'])[0])
+            legend_txt.add(t)
+    legend_ids = {c['id'] for c in unresolved if line_key(c) in legend and c['pts'].get('sourcePoint')
+                  and not c['source'] and not c['target']}
+
+    # ---------------------------------------------------------------- dựng node / link
+    connected = {d for _, a, z in resolved for d in (a, z)}
+    dropped = [name_of[p] for p in plains if p not in connected] if icons else []
+    for d in devs:
+        if d in plains and icons and d not in connected:
+            continue                                  # hình thường không nối dây trong sơ đồ có icon: chú thích
+        bx = boxes[d]
+        hint = cells[d]['style'] + ' ' + name_of[d]
+        desc = clean_label(label_src.get(d, ''))[1]
+        b.node(d, name_of[d], role_hint=cells[d]['style'], x=bx.cx, y=bx.cy,
+               description=' · '.join(x for x in (desc, clean_label(cells[d]['tooltip'])[0]) if x))
+        b.nodes[d]['role'] = guess_role(hint, b.nodes[d]['name'])
+    for c, a, z in resolved:
+        label = c['value'] or ' '.join(clean_label(v)[0] for v in edge_labels.get(c['id'], []))
+        n_before = len(b.links)
+        b.link(a, z, label, color=_style(c['style']).get('strokeColor', ''))   # màu dây giữ nguyên như bản vẽ
+        if len(b.links) > n_before and not b.links[-1]['label'] and line_key(c) in legend:
+            b.links[-1]['label'] = legend[line_key(c)][:100]
+
+    # ---------------------------------------------------------------- vùng: khung chứa thiết bị + hình ghi chú bị bỏ
+    # Giữ toạ độ / màu / nét để bản đồ NetBox vẽ lại đúng các zone như bản vẽ. Tên vùng: nhãn của khung, không có thì
+    # ô chữ rời cao nhất nằm trong khung (hoặc sát mép trên) mà chưa là tên thiết bị / chú thích.
+    kept = [d for d in devs if d in b.nodes]
+    zone_ids = [f for f, m in members.items() if f not in devs and any(d in b.nodes for d in m)]
+    zone_ids += [p for p in plains if p not in b.nodes]
+    used_txt = set(text_owner) | legend_txt
+    for f in sorted(set(zone_ids), key=lambda f: -boxes[f].area):
+        bx, st = boxes[f], _style(cells[f]['style'])
+        if bx.x1 - bx.x0 < 10 or bx.y1 - bx.y0 < 10:
+            continue
+        name = clean_label(cells[f]['value'])[0]
+        inner = [z for z in zone_ids if z != f and inside(z, f)]
+        if not name:
+            cand = [t for t in texts if t not in used_txt and bx.x0 <= boxes[t].cx <= bx.x1
+                    and bx.y0 - 30 <= boxes[t].cy <= bx.y1
+                    and not any(boxes[z].contains(boxes[t].cx, boxes[t].cy) for z in inner)]
+            if cand:
+                t = min(cand, key=lambda t: boxes[t].y0)
+                name = clean_label(cells[t]['value'])[0]
+                used_txt.add(t)
+        dup = False
+        for z in b.zones:                             # khung vẽ chồng 2 lần (copy lệch vài px): giữ 1
+            ix = max(0, min(bx.x1, z['x'] + z['w']) - max(bx.x0, z['x']))
+            iy = max(0, min(bx.y1, z['y'] + z['h']) - max(bx.y0, z['y']))
+            if ix * iy > 0.85 * max(bx.area, z['w'] * z['h']):
+                dup = True
+                break
+        if dup:
+            continue
+        mem = [b.nodes[d]['name'] for d in members.get(f, []) if d in b.nodes]
+        if not name and len(kept) > 3 and len(mem) > 0.9 * len(kept):
+            continue                                  # khung bao cả trang, không tên: viền trang trí
+        color = lambda k: _hex_color(st.get(k, '')) if st.get(k, '') not in ('none', '') else ''
+        swim = 'swimlane' in cells[f]['style']
+        b.zones.append({
+            'name': name[:100], 'x': round(bx.x0, 1), 'y': round(bx.y0, 1),
+            'w': round(bx.x1 - bx.x0, 1), 'h': round(bx.y1 - bx.y0, 1),
+            'fill': color('swimlaneFillColor' if swim and 'swimlaneFillColor' in st else 'fillColor')
+            or ('' if 'fillColor' in st else 'ffffff'),
+            'stroke': color('strokeColor') or ('' if 'strokeColor' in st else '000000'),
+            'dashed': st.get('dashed') == '1', 'rounded': st.get('rounded') == '1',
+            'opacity': max(0, min(100, int(_num(st.get('opacity')) or 100))),
+            'kind': 'zone' if mem else 'box', 'members': mem[:200]})
+        if len(b.zones) >= 300:
+            break
+
+    # ---------------------------------------------------------------- báo cáo cho trang xem trước
+    if b.zones:
+        named = [z['name'] for z in b.zones if z['name'] and z['kind'] == 'zone']
+        b.warnings.append(f'{len(b.zones)} area(s) kept for the map drawing (not NetBox objects)'
+                          + (': ' + ', '.join(named[:15]) + (' …' if len(named) > 15 else '') if named else ''))
+    if named_from_text:
+        b.warnings.append(f'{named_from_text} unlabeled icon(s) named from the nearest text box')
+    if by_frame:
+        b.warnings.append(f'{by_frame} connector(s) end on a group box (HA pair / zone): matched to the device in '
+                          'that box closest to the connection point - check them in the preview')
+    if by_pos:
+        b.warnings.append(f'{by_pos} connector(s) not glued to a shape: matched by position')
+    if dividers:
+        b.warnings.append(f'{len(dividers)} divider line(s) across a box ignored (decoration, not cables)')
+    if same:
+        b.warnings.append(f'{same} connector(s) have both ends on the same device: skipped')
+    if legend:
+        b.warnings.append('Legend used for cable labels: ' + '; '.join(sorted(set(legend.values()))))
+    if dropped:
+        b.warnings.append(f'{len(dropped)} labeled box(es) without connections ignored (not network devices): '
+                          + ', '.join(sorted(set(dropped))[:20]))
+    lost = [c['id'] for c in unresolved if c['id'] not in legend_ids]
+    if lost:
+        b.warnings.append(f'{len(lost)} connector(s) could not be matched to two devices and were skipped: '
+                          + ', '.join(lost[:15]) + (' …' if len(lost) > 15 else ''))
     return b.result()
 
 
@@ -758,8 +1113,9 @@ def _zip(data):
     return zf
 
 
-def parse(data, filename=''):
-    """bytes + tên file -> topology. Lỗi -> MapFormatError (thông báo cho người dùng)."""
+def parse(data, filename='', page=''):
+    """bytes + tên file -> topology. Lỗi -> MapFormatError (thông báo cho người dùng).
+    page: trang cần nhập của draw.io (số thứ tự hoặc tên; trống = trang đầu)."""
     if not data:
         raise MapFormatError('Empty file')
     if len(data) > MAX_FILE:
@@ -781,7 +1137,7 @@ def parse(data, filename=''):
     if head.startswith(b'\x89PNG'):
         xml = _png_drawio(data)
         if xml:
-            return parse_drawio(_xml(xml), 'draw.io (PNG)')
+            return parse_drawio(_xml(xml), 'draw.io (PNG)', page)
         raise MapFormatError('This PNG is a plain image: it has no network structure. In draw.io use '
                              'File → Export as → PNG with "Include a copy of my diagram", or upload the .drawio file.')
     if head.startswith((b'\xff\xd8', b'GIF8', b'BM')) or head[:4] == b'RIFF' or ext in ('jpg', 'jpeg', 'webp',
@@ -810,15 +1166,15 @@ def parse(data, filename=''):
             if not m:
                 raise MapFormatError('HTML file has no embedded draw.io diagram')
             cfg = json.loads(html.unescape(m.group(1)))
-            return parse_drawio(_xml(cfg.get('xml') or ''), 'draw.io (HTML)')
+            return parse_drawio(_xml(cfg.get('xml') or ''), 'draw.io (HTML)', page)
         root = _xml(text)
         tag = _local(root.tag)
         if tag in ('mxfile', 'mxGraphModel'):
-            return parse_drawio(root)
+            return parse_drawio(root, page=page)
         if tag == 'svg':
             content = root.get('content') or ''
             if '<mxfile' in content or '<mxGraphModel' in content:
-                return parse_drawio(_xml(content), 'draw.io (SVG)')
+                return parse_drawio(_xml(content), 'draw.io (SVG)', page)
             raise MapFormatError('This SVG is a plain drawing without network structure. In draw.io export SVG '
                                  'with "Include a copy of my diagram", or upload the .drawio file.')
         if tag == 'graphml':

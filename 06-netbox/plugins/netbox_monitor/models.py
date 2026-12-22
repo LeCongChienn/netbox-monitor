@@ -1193,3 +1193,33 @@ class ScanCandidate(models.Model):
 
     def __str__(self):
         return f'{self.address} ({self.get_category_display()})'
+
+
+# =====================================================================================================
+#  Clear data: mỗi lần xoá lưu bản sao đầy đủ của mọi đối tượng bị xoá (kể cả xoá dây chuyền) để rollback
+# =====================================================================================================
+class ClearBatch(models.Model):
+    """Một lần Clear (Monitor → Settings → Clear data). payload = bản sao dạng Django serializer của mọi đối
+    tượng bị xoá theo đúng thứ tự xoá + các trường bị đặt NULL + giá trị cũ của đối tượng bị signal sửa.
+    Rollback ghi lại đúng khoá chính cũ nên mọi liên kết (IP, cable, tag, problem, item...) khớp lại như trước."""
+    STATUSES = (('cleared', 'Cleared'), ('restored', 'Restored'))
+
+    created = models.DateTimeField('created', auto_now_add=True)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                             related_name='+')
+    status = models.CharField('status', max_length=10, choices=STATUSES, default='cleared')
+    summary = models.JSONField('summary', default=dict, blank=True)
+    payload = models.JSONField('snapshot', default=dict, blank=True)
+    object_count = models.PositiveIntegerField('objects', default=0)
+    restored = models.DateTimeField('restored', null=True, blank=True)
+    restored_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                    related_name='+')
+    message = models.TextField('message', blank=True)
+
+    class Meta:
+        ordering = ('-created',)
+        verbose_name = 'clear batch'
+        verbose_name_plural = 'clear batches'
+
+    def __str__(self):
+        return f'Clear #{self.pk} ({self.created:%Y-%m-%d %H:%M})'

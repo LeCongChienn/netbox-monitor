@@ -622,7 +622,6 @@ def host_context(request, host):
         'problems_open': sorted(problems_open, key=lambda p: -p.level),
         'problems_recent': problems_recent,
         'templates': eng.templates_for(host),
-        'triggers': eng.triggers_for(host),
         'maintenance': eng.maintenance_for(host),
         'mon': {'status': cf.get('mon_status'), 'message': cf.get('mon_message'), 'method': cf.get('mon_method'),
                 'checked': cf.get('mon_checked')},
@@ -1476,7 +1475,7 @@ def _read_upload(request, form):
         return None, None
     data = f.read()
     try:
-        return data, parse(data, f.name)
+        return data, parse(data, f.name, form.cleaned_data.get('page') or '')
     except MapFormatError as exc:
         form.add_error('file', str(exc))
     except Exception as exc:                       # file hỏng kiểu lạ: báo lỗi, không lộ traceback

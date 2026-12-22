@@ -82,8 +82,24 @@ def apply(obj, data, job, log):
     existing = {i.name: i for i in itf_model.objects.filter(**parent)}
     ct = ContentType.objects.get_for_model(itf_model)
     discovered = None
+    by_mac = {str(i.primary_mac_address.mac_address).upper(): i for i in existing.values()
+              if i.primary_mac_address_id and i.primary_mac_address}
     for name, info in sorted((inv.get('interfaces') or {}).items()):
         itf = existing.get(name)
+        old = by_mac.get((info.get('mac') or '').upper()) if itf is None else None
+        if old is not None and re.fullmatch(r'eth\d+', old.name) and not re.fullmatch(r'eth\d+', name) and \
+                job.update_interfaces:
+            # interface tạm do Scan tạo (eth0, cùng MAC) -> đổi sang tên thật thay vì tạo interface trùng
+            old.snapshot()
+            prev, old.name = old.name, name[:64]
+            if info.get('speed') and is_dev and not old.speed:
+                old.speed = info['speed'] * 1000
+            old.full_clean()
+            old.save()
+            existing.pop(prev, None)
+            existing[name] = itf = old
+            changes.append(f'interface {prev} -> {name}')
+            log('info', f'Inventory: đổi tên interface {prev} -> {name} (cùng MAC {info["mac"]})', obj)
         if itf is None:
             if not job.update_interfaces:
                 continue

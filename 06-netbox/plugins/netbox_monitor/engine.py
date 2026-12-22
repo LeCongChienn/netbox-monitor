@@ -30,7 +30,7 @@ from .choices import MaintenanceModeChoices, OPERATOR_FUNC, OperatorChoices, SEV
 from .models import Action, History, Item, Maintenance, MonitorTemplate, Problem, Trend, Trigger, WebCheck
 from .utils import fmt_value, key_component, key_matches
 
-BASE_URL = os.environ.get('NETBOX_BASE_URL', 'http://netbox.lab.internal')
+BASE_URL = os.environ.get('NETBOX_BASE_URL', 'http://localhost:8888').rstrip('/')   # link trong email/Telegram: đặt đúng địa chỉ người dùng mở NetBox
 TELEGRAM_TOKEN = os.environ.get('TELEGRAM_BOT_TOKEN', '')
 EXTERNAL_PREFIX = 'zabbix:'       # problem kéo từ Zabbix: engine không tự đóng, zabbix.py quản lý
 

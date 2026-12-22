@@ -6,14 +6,15 @@
                      NetBox (item_key "zabbix:<eventid>"), đóng khi Zabbix hồi phục, acknowledge đồng bộ cả hai chiều.
 
 Cấu hình trong 06-netbox/.env:
-  ZABBIX_URL        http://172.30.61.10:8081/api_jsonrpc.php (mặc định)
+  ZABBIX_URL        http://<IP/tên Zabbix>:<cổng>/api_jsonrpc.php (bắt buộc nếu dùng Zabbix, không có mặc định)
   ZABBIX_API_TOKEN  token tạo ở Zabbix: User settings -> API tokens (khuyên dùng)
-  ZABBIX_WEB_URL    http://zabbix.lab.internal (link "Mở trên Zabbix")
+  ZABBIX_WEB_URL    link "Mở trên Zabbix" (mặc định: ZABBIX_URL bỏ đuôi /api_jsonrpc.php)
 Host Zabbix được nối với NetBox bằng tag netbox = "dcim.device:<id>" / "virtualization.virtualmachine:<id>"
 (hoặc trùng tên host nếu chưa có tag).
 """
 import json
 import os
+import re
 import urllib.request
 from datetime import datetime, timezone as dt_tz
 
@@ -25,9 +26,10 @@ from virtualization.models import VirtualMachine
 from .choices import SeverityChoices
 from .models import Problem
 
-ZABBIX_URL = os.environ.get('ZABBIX_URL', 'http://172.30.61.10:8081/api_jsonrpc.php')
+# Không mặc định IP nào: thiếu ZABBIX_URL (hoặc token) = tích hợp Zabbix tắt (ZabbixAPI.configured = False)
+ZABBIX_URL = os.environ.get('ZABBIX_URL', '').strip()
 ZABBIX_TOKEN = os.environ.get('ZABBIX_API_TOKEN', '')
-ZABBIX_WEB_URL = os.environ.get('ZABBIX_WEB_URL', 'http://zabbix.lab.internal').rstrip('/')
+ZABBIX_WEB_URL = (os.environ.get('ZABBIX_WEB_URL') or re.sub(r'/api_jsonrpc\.php$', '', ZABBIX_URL)).rstrip('/')
 PREFIX = 'zabbix:'
 SEVERITY = {'0': SeverityChoices.INFO, '1': SeverityChoices.INFO, '2': SeverityChoices.WARNING,
             '3': SeverityChoices.AVERAGE, '4': SeverityChoices.HIGH, '5': SeverityChoices.DISASTER}

@@ -2,7 +2,7 @@ from django.urls import include, path
 
 from utilities.urls import get_model_urls
 
-from . import invsync_views, scan_views, views  # noqa: F401  (đăng ký view bằng @register_model_view)
+from . import clear_views, invsync_views, scan_views, views  # noqa: F401  (đăng ký view bằng @register_model_view)
 from .firstrun import FirstRunSetupView
 
 urlpatterns = [
@@ -14,6 +14,12 @@ urlpatterns = [
     path('scan/<str:key>/', scan_views.ScanView.as_view(), name='scan_run'),
     # không đặt dưới scan/: sidebar tô sáng mục có link là tiền tố của URL
     path('scan-review/', scan_views.ScanReviewView.as_view(), name='scan_review'),
+
+    # Clear data: xoá theo nhóm + rollback (chỉ superuser)
+    path('clear/', clear_views.ClearView.as_view(), name='clear'),
+    path('clear/history/', clear_views.ClearHistoryView.as_view(), name='clear_history'),
+    path('clear/<int:pk>/rollback/', clear_views.ClearRollbackView.as_view(), name='clear_rollback'),
+    path('clear/<int:pk>/delete/', clear_views.ClearDeleteView.as_view(), name='clear_delete'),
 
     # Inventory sync (điều khiển collector 10-collector bằng giao diện)
     path('inventory/', invsync_views.InventoryOverviewView.as_view(), name='inventory'),
